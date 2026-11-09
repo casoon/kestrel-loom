@@ -1033,17 +1033,24 @@ fn render_indicator_panes(
                 .flatten()
                 .map(|(_, v)| *v)
                 .fold(f64::NEG_INFINITY, f64::max);
-            if matches!(pane.indicator_id.as_str(), "rsi" | "stochastic") {
+            if matches!(
+                pane.indicator_id.as_str(),
+                "rsi" | "stochastic" | "williams_r"
+            ) {
                 min_v = 0.0;
                 max_v = 100.0;
-            } else if pane.indicator_id == "williams_r" {
-                min_v = -100.0;
-                max_v = 0.0;
             }
-            let pad = ((max_v - min_v).abs() * 0.1).max(1.0);
+            // Rand relativ zur Spanne: eine feste Mindestspanne drückte kleine Werte
+            // (MACD bei niedrigen Kursen) zu einer flachen Linie.
+            let raw_span = (max_v - min_v).abs();
+            let pad = if raw_span > 0.0 {
+                raw_span * 0.1
+            } else {
+                (min_v.abs() * 0.1).max(f64::EPSILON)
+            };
             min_v -= pad;
             max_v += pad;
-            let span = (max_v - min_v).max(1.0);
+            let span = max_v - min_v;
             let value_to_y = |value: f64| plot_top + plot_h - ((value - min_v) / span) * plot_h;
 
             for (index, line) in lines.iter().enumerate() {

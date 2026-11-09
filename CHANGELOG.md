@@ -23,6 +23,8 @@ This file was started after 0.1.0; the entries for 0.2.0 are drawn from the git 
 ### Fixed
 
 - **Panes:** the lowest indicator pane ends above the time axis and the time scrollbar, which used to cover its lowest values.
+- **Panes:** Williams %R is scaled to 0–100, the range kestrel-chartkit delivers; its line used to lie outside the pane.
+- **Panes:** the scale margin follows the value span instead of a fixed minimum span of 1, so oscillators with small values (such as MACD at low prices) no longer flatten to a line.
 
 ## [0.2.0] - 2026-11-22
 

@@ -1043,3 +1043,62 @@ fn without_panes_the_price_scale_covers_the_whole_height() {
     assert_eq!(state.viewport.pane_inset, 0.0);
     assert_eq!(state.viewport.price_height(), 400.0);
 }
+
+// --- Indikator-Panes: Skala und Lage ---
+
+/// Frame mit genau einem Pane; Kerzenpreise mit `price_scale` multipliziert.
+fn pane_frame(indicator: &str, price_scale: f64) -> Vec<RenderCommand> {
+    let mut generator = CandleGenerator::new(GeneratorConfig::crypto().with_seed(42));
+    let mut candles = generator.generate(200);
+    for c in &mut candles {
+        c.o *= price_scale;
+        c.h *= price_scale;
+        c.l *= price_scale;
+        c.c *= price_scale;
+    }
+    let mut state = ChartState::new(800, 400, Timeframe::M5);
+    state.set_candles(candles);
+    state.fit_to_data();
+    let mut panes =
+        vec![IndicatorPane::new("p", indicator, HashMap::new(), 0.28).expect("im Katalog")];
+    update_indicator_panes(&mut panes, state.candles());
+    let extras = RenderExtras {
+        indicator_panes: &panes,
+        ..Default::default()
+    };
+    frame(&mut state, &extras)
+}
+
+fn line_ys(commands: &[RenderCommand]) -> Vec<f64> {
+    commands
+        .iter()
+        .filter_map(|c| match c {
+            RenderCommand::IndicatorLine { points, .. } => Some(points.iter().map(|p| p.1)),
+            _ => None,
+        })
+        .flatten()
+        .collect()
+}
+
+#[test]
+fn williams_r_is_scaled_to_its_zero_to_one_hundred_range() {
+    // Chartkit liefert Williams %R in 0…100; die Linie muss im Pane liegen.
+    let ys = line_ys(&pane_frame("williams_r", 1.0));
+    assert!(!ys.is_empty());
+    let (lo, hi) = (400.0 * 0.62, 400.0);
+    assert!(
+        ys.iter().all(|y| *y >= lo && *y <= hi),
+        "Williams-%R-Linie außerhalb des Panes"
+    );
+}
+
+#[test]
+fn small_oscillator_values_use_the_whole_pane() {
+    // MACD bei Kursen um 0,0001: Werte um 1e-6. Eine feste Mindestspanne von 1
+    // drückte die Linie zu einem Strich.
+    let ys = line_ys(&pane_frame("macd", 0.0001));
+    assert!(!ys.is_empty());
+    let spread =
+        ys.iter().cloned().fold(f64::MIN, f64::max) - ys.iter().cloned().fold(f64::MAX, f64::min);
+    assert!(spread > 30.0, "MACD-Linie flach: Streuung {spread:.2} px");
+}
