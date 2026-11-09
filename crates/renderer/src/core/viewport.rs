@@ -437,7 +437,7 @@ impl Viewport {
     }
 
     /// Scale price range around center (for interactive scaling)
-    /// Similar to lightweight-charts implementation
+    /// Scales symmetrically around the center of the visible price range.
     pub fn scale_price_around_center(&mut self, scale_coefficient: f64) {
         let center = (self.price.min + self.price.max) / 2.0;
         let range = self.price.max - self.price.min;
@@ -473,7 +473,7 @@ impl Viewport {
         // Clamp to valid range
         let y = y.max(0.0);
 
-        // Calculate scale coefficient with 20% padding (like lightweight-charts)
+        // Calculate scale coefficient with 20% padding
         let height = self.price_height();
         let padding_factor = 0.2;
 

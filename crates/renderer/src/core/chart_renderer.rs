@@ -293,7 +293,7 @@ pub fn render_chart(state: &mut ChartState, extras: &RenderExtras, renderer: &mu
         render_volume(state, renderer, main_height);
     }
 
-    // Draw candles with TradingView-style optimal width calculation
+    // Draw candles with optimal width calculation
     {
         use crate::utils::bar_width::{optimal_candlestick_width, symmetric_bar_width};
 
@@ -305,7 +305,7 @@ pub fn render_chart(state: &mut ChartState, extras: &RenderExtras, renderer: &mu
         let bearish_color = state.options.bearish_color;
         let unchanged_color = state.options.unchanged_color;
 
-        // Calculate optimal candlestick width using TradingView algorithm
+        // Calculate optimal candlestick width using the zoom-dependent width rule
         let optimal_width = if vp.bar_width_ratio > 0.0 {
             bar_spacing * pixel_ratio * vp.bar_width_ratio
         } else {

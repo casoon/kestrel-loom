@@ -1,4 +1,4 @@
-//! Optimal bar width calculation inspired by TradingView Lightweight Charts.
+//! Optimal bar width calculation for pixel-aligned bars.
 //!
 //! These functions calculate pixel-perfect bar widths that look good at any zoom level
 //! and properly account for device pixel ratio.
@@ -12,7 +12,7 @@ pub fn optimal_bar_width(bar_spacing: f64, pixel_ratio: f64) -> f64 {
 
 /// Calculate optimal candlestick width with special handling for different zoom levels
 ///
-/// This implements TradingView's sophisticated algorithm that:
+/// The rule:
 /// - Uses fixed width (3 * pixelRatio) for bar spacing between 2.5-4 pixels
 /// - Gradually reduces coefficient from 1.0 to 0.8 as bars get wider
 /// - Ensures bars are never smaller than 1 physical pixel
