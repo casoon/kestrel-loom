@@ -5,25 +5,44 @@ All notable changes to kestrel-loom are listed here. The format is based on
 [Semantic Versioning](https://semver.org/): before 1.0, a minor version can contain breaking
 changes.
 
-This file was started after 0.1.0; the entries below are drawn from the git history.
+This file was started after 0.1.0; the entries for 0.2.0 are drawn from the git history.
 
 ## [Unreleased]
 
 ### Added
 
-- **Time axis:** the viewport positions by bar index instead of time, so a trading pause takes the width of one bar; a time scrollbar with a draggable handle sits below the chart. Details: [Time axis](https://casoon.github.io/kestrel-loom/docs/concepts/time-axis/).
-- **Input:** wheel, trackpad and pinch are told apart; touch pinch, a glide after a pan and a cursor for the scrollbar.
-- **Panes:** an optional volume histogram (off by default) and the query `indicatorHasOwnPane`.
+- **Indicators:** `indicators.lines()` lists every line of each indicator with the color it is drawn in under the current theme.
 - **Pages:** project site with a live demo and the documentation.
 
 ### Changed
 
+- **Dependencies:** kestrel-chartkit is pinned to v0.53.0 (from v0.35.0); the indicator list offers only indicators that are fed by bars.
 - **Pages:** the project site uses the current shared theme (0.23.2).
-- **Dependencies:** kestrel-chartkit is pinned to v0.16.0 (from v0.2.0); the overlay list follows the 105 indicators of that release.
+- **Rendering:** the canvas renderer sets fill, stroke and font only when they change, which shortens each frame.
+
+### Fixed
+
+- **Panes:** the lowest indicator pane ends above the time axis and the time scrollbar, which used to cover its lowest values.
+
+## [0.2.0] - 2026-11-22
+
+### Added
+
+- **Palette:** optional own colors (`bg`, `grid`, `text`, `up`, `down`, `line`, `crosshair`,
+  `unchanged`) as hex strings. Pass `palette` to `createChart`, or call `view.palette(colors)`
+  to switch at runtime without rebuilding the chart; `view.theme(isDark)` restores the built-in
+  colors. Without a palette the built-in light and dark themes are unchanged. Core type
+  `Palette`, WASM method `setPalette`.
+- **Time axis:** the viewport positions by bar index instead of time, so a trading pause takes the width of one bar; a time scrollbar with a draggable handle sits below the chart. Details: [Time axis](https://casoon.github.io/kestrel-loom/docs/concepts/time-axis/).
+- **Input:** wheel, trackpad and pinch are told apart; touch pinch, a glide after a pan and a cursor for the scrollbar.
+- **Panes:** an optional volume histogram (off by default) and the query `indicatorHasOwnPane`.
+
+### Changed
+
+- **Dependencies:** kestrel-chartkit is pinned to v0.35.0 (from v0.2.0); the overlay list follows the indicators of that release.
 - **Input:** the mouse wheel scrolls the page; only zoom (⌘/Ctrl or pinch) and horizontal swipes go to the chart. Keys act only while the chart has focus, and live updates keep the visible range.
 - **Rendering:** edges sit on device pixels, the pixel ratio is read again on every resize and screen change, and the crosshair snaps to the candle. Price marks use 1-2-5 steps with the grid on the marks; rising candles are hollow; panes get a title strip instead of separator lines; calmer light and dark palettes.
 - **Rendering:** scenes are drawn in two passes, areas behind the candles and lines and labels in front of them.
-- **Rendering:** the canvas renderer sets fill, stroke and font only when they change, which shortens each frame.
 - **Time:** times are a `Seconds` type throughout the core; at the JavaScript boundary they stay a plain number.
 
 ### Fixed
