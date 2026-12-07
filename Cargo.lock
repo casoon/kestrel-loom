@@ -352,8 +352,8 @@ dependencies = [
 
 [[package]]
 name = "kestrel-chartkit"
-version = "0.16.0"
-source = "git+https://github.com/casoon/kestrel-chartkit.git?tag=v0.16.0#3d96b103a8ba15d91713f4f00a476661ef082bf9"
+version = "0.53.0"
+source = "git+https://github.com/casoon/kestrel-chartkit.git?tag=v0.53.0#a65e0db39116618a17842f5365d3c11ec41e5646"
 dependencies = [
  "serde",
 ]
