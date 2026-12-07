@@ -16,7 +16,7 @@ use std::collections::HashMap;
 use kestrel_loom::core::{
     render_chart, scene_from_indicator_panes, update_indicator_panes, Candle, CandleGenerator,
     ChartState, GeneratorConfig, IndicatorPane, IndicatorPlacement, PriceRange, RenderExtras,
-    TimeRange, Timeframe, Viewport,
+    TimeRange, Timeframe, Viewport, SCROLLBAR_HEIGHT,
 };
 use kestrel_loom::rendering::{cull_candles, DrawStyle};
 use kestrel_loom::tools::{ChartTool, HorizontalLine, ToolManager, ToolNode, TrendLine};
@@ -333,6 +333,37 @@ fn a_frame_with_an_indicator_pane_is_stable() {
         .join("\n");
 
     assert_golden("full_frame_with_rsi_pane", actual);
+}
+
+/// Zeitachse und Zeitleiste liegen unten über dem letzten Pane; seine Linien enden darüber.
+#[test]
+fn the_lowest_pane_ends_above_the_time_axis_and_the_scrollbar() {
+    let mut state = fitted(150);
+    let mut panes = vec![
+        IndicatorPane::new("pane-macd", "macd", HashMap::new(), 0.28)
+            .expect("macd ist im Chartkit-Katalog"),
+    ];
+    update_indicator_panes(&mut panes, state.candles());
+    let extras = RenderExtras {
+        indicator_panes: &panes,
+        ..Default::default()
+    };
+    let lowest = frame(&mut state, &extras)
+        .iter()
+        .filter_map(|cmd| match cmd {
+            RenderCommand::IndicatorLine { points, .. } => {
+                points.iter().map(|(_, y)| *y).reduce(f64::max)
+            }
+            _ => None,
+        })
+        .reduce(f64::max)
+        .expect("der MACD zeichnet Linien");
+    // Zeitachse 20 px (`TIME_AXIS_HEIGHT_PX`), darüber die Zeitleiste.
+    let limit = 400.0 - 20.0 - SCROLLBAR_HEIGHT;
+    assert!(
+        lowest <= limit,
+        "unterster Linienpunkt bei {lowest}, Zeitleiste beginnt bei {limit}"
+    );
 }
 
 #[test]
@@ -1011,4 +1042,63 @@ fn without_panes_the_price_scale_covers_the_whole_height() {
     let _ = frame(&mut state, &RenderExtras::default());
     assert_eq!(state.viewport.pane_inset, 0.0);
     assert_eq!(state.viewport.price_height(), 400.0);
+}
+
+// --- Indikator-Panes: Skala und Lage ---
+
+/// Frame mit genau einem Pane; Kerzenpreise mit `price_scale` multipliziert.
+fn pane_frame(indicator: &str, price_scale: f64) -> Vec<RenderCommand> {
+    let mut generator = CandleGenerator::new(GeneratorConfig::crypto().with_seed(42));
+    let mut candles = generator.generate(200);
+    for c in &mut candles {
+        c.o *= price_scale;
+        c.h *= price_scale;
+        c.l *= price_scale;
+        c.c *= price_scale;
+    }
+    let mut state = ChartState::new(800, 400, Timeframe::M5);
+    state.set_candles(candles);
+    state.fit_to_data();
+    let mut panes =
+        vec![IndicatorPane::new("p", indicator, HashMap::new(), 0.28).expect("im Katalog")];
+    update_indicator_panes(&mut panes, state.candles());
+    let extras = RenderExtras {
+        indicator_panes: &panes,
+        ..Default::default()
+    };
+    frame(&mut state, &extras)
+}
+
+fn line_ys(commands: &[RenderCommand]) -> Vec<f64> {
+    commands
+        .iter()
+        .filter_map(|c| match c {
+            RenderCommand::IndicatorLine { points, .. } => Some(points.iter().map(|p| p.1)),
+            _ => None,
+        })
+        .flatten()
+        .collect()
+}
+
+#[test]
+fn williams_r_is_scaled_to_its_zero_to_one_hundred_range() {
+    // Chartkit liefert Williams %R in 0…100; die Linie muss im Pane liegen.
+    let ys = line_ys(&pane_frame("williams_r", 1.0));
+    assert!(!ys.is_empty());
+    let (lo, hi) = (400.0 * 0.62, 400.0);
+    assert!(
+        ys.iter().all(|y| *y >= lo && *y <= hi),
+        "Williams-%R-Linie außerhalb des Panes"
+    );
+}
+
+#[test]
+fn small_oscillator_values_use_the_whole_pane() {
+    // MACD bei Kursen um 0,0001: Werte um 1e-6. Eine feste Mindestspanne von 1
+    // drückte die Linie zu einem Strich.
+    let ys = line_ys(&pane_frame("macd", 0.0001));
+    assert!(!ys.is_empty());
+    let spread =
+        ys.iter().cloned().fold(f64::MIN, f64::max) - ys.iter().cloned().fold(f64::MAX, f64::min);
+    assert!(spread > 30.0, "MACD-Linie flach: Streuung {spread:.2} px");
 }

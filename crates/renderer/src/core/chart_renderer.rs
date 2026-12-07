@@ -45,6 +45,17 @@ impl IndicatorPane {
         self.placement() == IndicatorPlacement::Pane
     }
 
+    /// Die Linien mit Werten und die Farbe, in der sie gezeichnet werden — gezählt wie beim
+    /// Zeichnen, damit eine Legende außerhalb des Charts dieselben Farben nennt.
+    pub fn line_colors(&self, state: &ChartState) -> Vec<(&'static str, Color)> {
+        let dark = is_dark(state);
+        self.series
+            .lines()
+            .enumerate()
+            .map(|(index, line)| (line.label, line_color(index, dark)))
+            .collect()
+    }
+
     /// Legt ein Pane für einen Indikator aus dem Chartkit-Katalog an.
     pub fn new(
         pane_id: impl Into<String>,
@@ -282,7 +293,7 @@ pub fn render_chart(state: &mut ChartState, extras: &RenderExtras, renderer: &mu
         render_volume(state, renderer, main_height);
     }
 
-    // Draw candles with TradingView-style optimal width calculation
+    // Draw candles with optimal width calculation
     {
         use crate::utils::bar_width::{optimal_candlestick_width, symmetric_bar_width};
 
@@ -294,7 +305,7 @@ pub fn render_chart(state: &mut ChartState, extras: &RenderExtras, renderer: &mu
         let bearish_color = state.options.bearish_color;
         let unchanged_color = state.options.unchanged_color;
 
-        // Calculate optimal candlestick width using TradingView algorithm
+        // Calculate optimal candlestick width using the zoom-dependent width rule
         let optimal_width = if vp.bar_width_ratio > 0.0 {
             bar_spacing * pixel_ratio * vp.bar_width_ratio
         } else {
@@ -772,6 +783,15 @@ fn line_color(index: usize, dark: bool) -> Color {
     Color::rgba(r, g, b, if index == 0 { 0.95 } else { 0.85 })
 }
 
+/// Farbe der n-ten Indikatorlinie: die erste folgt einer gesetzten Palette, sonst
+/// gilt die Linienpalette des Themes.
+fn series_color(state: &ChartState, index: usize) -> Color {
+    match (index, state.options.line_color) {
+        (0, Some(color)) => color.with_alpha(0.95),
+        _ => line_color(index, is_dark(state)),
+    }
+}
+
 /// Ist der Hintergrund dunkel? Entscheidet über die Linienpalette.
 fn is_dark(state: &ChartState) -> bool {
     let bg = state.options.background_color;
@@ -798,7 +818,7 @@ fn render_overlay_indicators(
                 .map(|(time, value)| (vp.time_to_x(*time), vp.price_to_y(*value)))
                 .collect();
             if points.len() >= 2 {
-                renderer.draw_polyline(&points, line_color(index, is_dark(state)), 1.4);
+                renderer.draw_polyline(&points, series_color(state, index), 1.4);
             }
         }
     }
@@ -959,6 +979,15 @@ fn render_indicator_panes(
     // Price axis column width — oscillator content stops here, scale labels go here.
     let price_axis_w = 64.0;
     let content_w = width - price_axis_w;
+    // Zeitachse und Zeitleiste liegen unten über dem letzten Pane; seine Zeichenfläche endet
+    // darüber, sonst verdecken sie die untersten Werte.
+    let plot_limit = height
+        - TIME_AXIS_HEIGHT_PX
+        - if state.options.show_scrollbar {
+            SCROLLBAR_HEIGHT
+        } else {
+            0.0
+        };
 
     for pane in indicator_panes
         .iter()
@@ -971,7 +1000,9 @@ fn render_indicator_panes(
         renderer.fill_rect(content_w, top, price_axis_w, pane_h, bg);
         // Der Titel steht über dem Pane; darunter beginnt die Zeichenfläche.
         let plot_top = top + PANE_TITLE_BAND_PX;
-        let plot_h = (pane_h - PANE_TITLE_BAND_PX).max(24.0);
+        let plot_h = (pane_h - PANE_TITLE_BAND_PX)
+            .min(plot_limit - plot_top)
+            .max(24.0);
 
         // Alle Linien des Indikators, auf eine gemeinsame Skala gebracht.
         let visible_time = vp.time_range();
@@ -1002,17 +1033,24 @@ fn render_indicator_panes(
                 .flatten()
                 .map(|(_, v)| *v)
                 .fold(f64::NEG_INFINITY, f64::max);
-            if matches!(pane.indicator_id.as_str(), "rsi" | "stochastic") {
+            if matches!(
+                pane.indicator_id.as_str(),
+                "rsi" | "stochastic" | "williams_r"
+            ) {
                 min_v = 0.0;
                 max_v = 100.0;
-            } else if pane.indicator_id == "williams_r" {
-                min_v = -100.0;
-                max_v = 0.0;
             }
-            let pad = ((max_v - min_v).abs() * 0.1).max(1.0);
+            // Rand relativ zur Spanne: eine feste Mindestspanne drückte kleine Werte
+            // (MACD bei niedrigen Kursen) zu einer flachen Linie.
+            let raw_span = (max_v - min_v).abs();
+            let pad = if raw_span > 0.0 {
+                raw_span * 0.1
+            } else {
+                (min_v.abs() * 0.1).max(f64::EPSILON)
+            };
             min_v -= pad;
             max_v += pad;
-            let span = (max_v - min_v).max(1.0);
+            let span = max_v - min_v;
             let value_to_y = |value: f64| plot_top + plot_h - ((value - min_v) / span) * plot_h;
 
             for (index, line) in lines.iter().enumerate() {
@@ -1023,7 +1061,7 @@ fn render_indicator_panes(
                 if points.len() >= 2 {
                     renderer.draw_polyline(
                         &points,
-                        line_color(index, is_dark(state)),
+                        series_color(state, index),
                         if index == 0 { 1.6 } else { 1.2 },
                     );
                 }
