@@ -17,7 +17,7 @@ This file was started after 0.1.0; the entries for 0.2.0 are drawn from the git 
 ### Changed
 
 - **Dependencies:** kestrel-chartkit is pinned to v0.53.0 (from v0.35.0); the indicator list offers only indicators that are fed by bars.
-- **Pages:** the project site uses the current shared theme (0.23.2).
+- **Pages:** the project site uses the current shared theme (0.27.0).
 - **Rendering:** the canvas renderer sets fill, stroke and font only when they change, which shortens each frame.
 
 ### Fixed

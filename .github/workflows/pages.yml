@@ -19,6 +19,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
 
       # The demo page loads the WASM package and the start page reads the indicator
       # count from it, so pkg/ is built first, the same way CI does (./build-wasm.sh).
