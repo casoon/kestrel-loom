@@ -9,6 +9,7 @@ export default defineConfig({
   integrations: [
     casoonPages({
       name: 'kestrel-loom',
+      casoon: { path: '/softwareentwicklung/', label: 'Softwareentwicklung' },
       description:
         'Interactive trading-chart renderer: Rust → WebAssembly → Canvas 2D, with the indicator math of kestrel-chartkit.',
       repo: 'casoon/kestrel-loom',

@@ -13,6 +13,7 @@ This file was started after 0.1.0; the entries for 0.2.0 are drawn from the git 
 
 - **Indicators:** `indicators.lines()` lists every line of each indicator with the color it is drawn in under the current theme.
 - **Pages:** project site with a live demo and the documentation.
+- **Pages:** the footer links the matching CASOON service page.
 
 ### Changed
 
