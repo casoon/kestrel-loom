@@ -89,8 +89,9 @@ height(paneId, fraction)  layout()  lines()  artifacts(on)`}
   kestrel-chartkit's family order; `placement` is `overlay` or `pane`, and `params` lists the
   numeric parameters as `{ name, meaning, default, min, max, integer }` — enough for a picker with
   groups, descriptions and parameter fields. Calling `add` again for the same name replaces the
-  instance with the new parameters. `lines()` lists every indicator with its lines and the colour
-  each is drawn in under the current theme, for a legend outside the chart.
+  instance with the new parameters. `lines()` lists every indicator with its lines, each as `{ label, kind, color }`: the
+  display kind (`line`, `histogram`, `dots` or `pivots`) and the colour it is drawn in under the
+  current theme, for a legend outside the chart.
 </ApiEntry>
 
 <ApiEntry

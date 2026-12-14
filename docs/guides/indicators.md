@@ -26,6 +26,25 @@ it stays correct as the catalogue grows.
 Multi-line outputs are drawn completely, for example the signal line and histogram of MACD or
 the upper and lower band of a channel.
 
+Each line is drawn the way traders read it. A table in the core assigns a display kind per
+indicator and output line, since kestrel-chartkit has no render hints; unknown lines stay plain
+lines:
+
+- **Histogram** (MACD and the other indicators with a `hist` output): bars from the zero line,
+  in the bullish or bearish color by sign, lighter while the bar shrinks.
+- **Dots** (Parabolic SAR): one dot per bar.
+- **Pivots** (ZigZag): straight segments between the pivots, each placed on the bar of its pivot.
+- **Supertrend** shows only the active side, in the bullish or bearish color; the path breaks at
+  a trend flip.
+
+Panes draw dashed reference lines: the thresholds kestrel-chartkit marks in an indicator's
+parameters (RSI `overbought` and `oversold`) at the values of the instance, and a zero line for
+oscillators that swing around a center (MACD).
+
+The line palette has eight colors per theme. The n-th overlay starts at color n, so two overlays
+never share their first color; a pane indicator always starts at color 0. `lines()` reports the
+color and kind actually used for each line.
+
 ```js
 chart.indicators.layout();                // panes with their height fractions
 chart.indicators.height(pane, 0.25);      // a quarter of the chart height

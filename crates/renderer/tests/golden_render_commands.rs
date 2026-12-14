@@ -1246,3 +1246,219 @@ fn auto_scale_keeps_the_overlay_bands_in_view() {
         "{price:?} gegen {lo}..{hi}"
     );
 }
+
+// --- Darstellungsarten: Histogramm, Referenzlinien, Supertrend, ZigZag ---
+
+fn indicator_state_and_panes(
+    indicator: &str,
+    params: HashMap<String, f64>,
+) -> (ChartState, Vec<IndicatorPane>) {
+    let mut generator = CandleGenerator::new(
+        GeneratorConfig::crypto()
+            .with_seed(42)
+            .with_timeframe(Timeframe::M5),
+    );
+    let mut state = ChartState::new(800, 400, Timeframe::M5);
+    state.set_candles(generator.generate(150));
+    state.fit_to_data();
+    let mut panes = vec![IndicatorPane::new("p", indicator, params, 0.28).expect("im Katalog")];
+    update_indicator_panes(&mut panes, state.candles());
+    (state, panes)
+}
+
+fn indicator_frame(
+    indicator: &str,
+    params: HashMap<String, f64>,
+) -> (Vec<RenderCommand>, Vec<IndicatorPane>) {
+    let (mut state, panes) = indicator_state_and_panes(indicator, params);
+    let extras = RenderExtras {
+        indicator_panes: &panes,
+        ..Default::default()
+    };
+    (frame(&mut state, &extras), panes)
+}
+
+fn stream(commands: &[RenderCommand]) -> String {
+    commands
+        .iter()
+        .map(format_command)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Kurze Waagerechte (Strich einer gestrichelten Linie) je y-Wert, gezählt.
+fn dash_rows(commands: &[RenderCommand]) -> Vec<(i64, usize)> {
+    let mut rows: std::collections::BTreeMap<i64, usize> = Default::default();
+    for c in commands {
+        if let RenderCommand::Line { y1, y2, x1, x2, .. } = c {
+            if (y1 - y2).abs() < 1e-9 && (x2 - x1) <= 4.0 + 1e-9 {
+                *rows.entry((y1 * 100.0).round() as i64).or_default() += 1;
+            }
+        }
+    }
+    rows.into_iter().collect()
+}
+
+#[test]
+fn the_macd_histogram_is_drawn_as_bars_from_zero() {
+    let (commands, panes) = indicator_frame("macd", HashMap::new());
+    let hist = panes[0]
+        .series
+        .lines()
+        .find(|l| l.label == "hist")
+        .expect("hist");
+    assert!(!hist.points.is_empty());
+
+    // Balken des Panes: gefüllte Rechtecke unterhalb des Hauptcharts, schmaler als 12 px;
+    // Balken mit Mindesthöhe (Wert ≈ 0) haben keine eindeutige Kante.
+    let pane_top = 400.0 * (1.0 - 0.28);
+    let bars: Vec<(f64, f64)> = commands
+        .iter()
+        .filter_map(|c| match c {
+            RenderCommand::Rect {
+                y,
+                width,
+                height,
+                style,
+                ..
+            } if *y >= pane_top
+                && *width < 12.0
+                && *height > 1.0 + 1e-6
+                && style.fill_color.is_some() =>
+            {
+                Some((*y, *y + *height))
+            }
+            _ => None,
+        })
+        .collect();
+    assert!(bars.len() > 20, "Balken gezeichnet: {}", bars.len());
+
+    // Alle Balken beginnen oder enden auf derselben Nulllinie.
+    let zero_candidates = |(top, bottom): &(f64, f64)| [*top, *bottom];
+    let zero = zero_candidates(&bars[0])
+        .into_iter()
+        .find(|z| {
+            bars.iter()
+                .all(|b| zero_candidates(b).iter().any(|v| (v - z).abs() < 1e-6))
+        })
+        .expect("gemeinsame Nulllinie");
+    assert!(
+        bars.iter().any(|(top, _)| (top - zero).abs() > 1e-6),
+        "Balken nach unten"
+    );
+    assert!(
+        bars.iter().any(|(_, bottom)| (bottom - zero).abs() > 1e-6),
+        "Balken nach oben"
+    );
+
+    assert_golden("full_frame_with_macd_histogram", stream(&commands));
+}
+
+#[test]
+fn rsi_gets_dashed_reference_lines_at_its_current_thresholds() {
+    let pane_top = 400.0 * (1.0 - 0.28) * 100.0;
+    let rows = |commands: &[RenderCommand]| -> Vec<i64> {
+        dash_rows(commands)
+            .into_iter()
+            .filter(|(y, n)| *y as f64 > pane_top && *n > 20)
+            .map(|(y, _)| y)
+            .collect()
+    };
+
+    let (default_frame, _) = indicator_frame("rsi", HashMap::new());
+    let default_rows = rows(&default_frame);
+    assert_eq!(default_rows.len(), 2, "70 und 30: {default_rows:?}");
+    assert!(default_rows[0] < default_rows[1], "70 liegt über 30");
+
+    let params = HashMap::from([("overbought".to_string(), 80.0)]);
+    let (tuned_frame, _) = indicator_frame("rsi", params);
+    let tuned_rows = rows(&tuned_frame);
+    assert_eq!(tuned_rows.len(), 2);
+    assert!(tuned_rows[0] < default_rows[0], "80 liegt höher als 70");
+    assert_eq!(tuned_rows[1], default_rows[1], "die untere Schwelle bleibt");
+}
+
+#[test]
+fn macd_gets_a_zero_line_and_an_indicator_without_levels_none() {
+    let pane_top = 400.0 * (1.0 - 0.28) * 100.0;
+    let dashed = |name: &str| {
+        let (commands, _) = indicator_frame(name, HashMap::new());
+        dash_rows(&commands)
+            .into_iter()
+            .filter(|(y, n)| *y as f64 > pane_top && *n > 20)
+            .count()
+    };
+    assert_eq!(dashed("macd"), 1);
+    assert_eq!(dashed("atr"), 0);
+}
+
+#[test]
+fn supertrend_draws_only_the_active_side_without_connectors() {
+    let (commands, panes) = indicator_frame("supertrend", HashMap::new());
+    let expected: usize = panes[0]
+        .series
+        .lines()
+        .map(|l| {
+            let segments = l.breaks.iter().filter(|b| **b > 0).count() + 1;
+            segments
+        })
+        .sum();
+    let drawn = commands
+        .iter()
+        .filter(|c| matches!(c, RenderCommand::IndicatorLine { .. }))
+        .count();
+    assert!(
+        panes[0].series.lines().any(|l| !l.breaks.is_empty()),
+        "die Szene enthält einen Trendwechsel"
+    );
+    assert_eq!(
+        drawn, expected,
+        "ein Pfad je Trendabschnitt, kein Verbinder"
+    );
+
+    // Jede Kerze gehört genau einer Seite: die Zeiten beider Linien überlappen nicht.
+    let times = |label: &str| -> Vec<_> {
+        panes[0]
+            .series
+            .lines()
+            .find(|l| l.label == label)
+            .map(|l| l.points.iter().map(|p| p.0).collect())
+            .unwrap_or_default()
+    };
+    let bull = times("bullish");
+    assert!(times("bearish").iter().all(|t| !bull.contains(t)));
+
+    assert_golden("full_frame_with_supertrend_overlay", stream(&commands));
+}
+
+#[test]
+fn zigzag_connects_pivots_with_straight_segments() {
+    let params = HashMap::from([
+        ("depth".to_string(), 4.0),
+        ("deviation_pct".to_string(), 0.5),
+    ]);
+    let (state, panes) = indicator_state_and_panes("zigzag", params.clone());
+    let vertices = panes[0].series.values().len();
+    assert!(
+        (3..60).contains(&vertices),
+        "nur Eckpunkte, nicht eine Stufe je Kerze: {vertices}"
+    );
+
+    let (commands, _) = indicator_frame("zigzag", params);
+    let paths: Vec<usize> = commands
+        .iter()
+        .filter_map(|c| match c {
+            RenderCommand::IndicatorLine { points, .. } => Some(points.len()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(paths.len(), 1);
+    assert!(paths[0] <= vertices + 2 && paths[0] >= 2);
+    assert!(
+        paths[0] < state.candles().len() / 3,
+        "weit weniger Stützstellen als Kerzen: {}",
+        paths[0]
+    );
+
+    assert_golden("full_frame_with_zigzag_overlay", stream(&commands));
+}
