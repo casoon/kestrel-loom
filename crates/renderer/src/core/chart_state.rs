@@ -35,6 +35,8 @@ pub struct ChartOptions {
     pub show_sessions: bool,
     /// Zeitleiste am unteren Rand.
     pub show_scrollbar: bool,
+    /// Letzter Schlusskurs als gestrichelte Linie mit Marke an der Preisachse.
+    pub show_last_price: bool,
 }
 
 impl Default for ChartOptions {
@@ -57,6 +59,7 @@ impl Default for ChartOptions {
             sessions: Vec::new(),
             show_sessions: false,
             show_scrollbar: true,
+            show_last_price: true,
         }
     }
 }
@@ -316,7 +319,7 @@ impl ChartState {
         let time_start = self.candles.first().unwrap().time;
         let time_end = self.candles.last().unwrap().time;
 
-        let price = padded_price_range(&self.candles);
+        let price = padded_price_range(&self.candles, None);
 
         self.viewport.fit_to_data(
             TimeRange {
@@ -338,6 +341,14 @@ impl ChartState {
     /// ruft das je Frame, damit Zoom, Verschieben, Zeitleiste, Nachlauf und neue
     /// Kerzen nicht jeder für sich daran denken müssen.
     pub fn fit_price_to_visible(&mut self) {
+        self.fit_price_to_visible_with(None);
+    }
+
+    /// Wie [`ChartState::fit_price_to_visible`], bezieht aber zusätzlich eine Spanne
+    /// `(min, max)` ein — etwa die Werte von Overlay-Indikatoren im Ausschnitt, damit
+    /// Bänder (Bollinger, Keltner, Donchian) nicht abgeschnitten werden. Nicht endliche
+    /// Enden der Spanne zählen nicht.
+    pub fn fit_price_to_visible_with(&mut self, extra: Option<(f64, f64)>) {
         if self.viewport.price_locked {
             return;
         }
@@ -345,7 +356,7 @@ impl ChartState {
         if visible.is_empty() {
             return;
         }
-        self.viewport.price = padded_price_range(visible);
+        self.viewport.price = padded_price_range(visible, extra);
     }
 
     /// Resize the chart
@@ -570,11 +581,19 @@ impl ChartState {
 /// glatten Schritt der Achse — oberste und unterste Gitterlinie liegen am Rand der
 /// Zeichenfläche. Eine Spanne von null (eine einzelne Doji-Kerze) bekommt einen
 /// Mindestabstand, sonst teilte die Preisabbildung durch null.
-fn padded_price_range(candles: &[Candle]) -> PriceRange {
+fn padded_price_range(candles: &[Candle], extra: Option<(f64, f64)>) -> PriceRange {
     let (mut low, mut high) = (f64::MAX, f64::MIN);
     for candle in candles {
         low = low.min(candle.l);
         high = high.max(candle.h);
+    }
+    if let Some((extra_low, extra_high)) = extra {
+        if extra_low.is_finite() {
+            low = low.min(extra_low);
+        }
+        if extra_high.is_finite() {
+            high = high.max(extra_high);
+        }
     }
     let span = high - low;
     let padding = if span > 0.0 {
@@ -763,6 +782,25 @@ mod live_update_tests {
         assert!(price.min > fitted.min && price.max <= fitted.max);
         assert!(price.min <= 279.0 && price.min > 270.0, "{price:?}");
         assert!(price.max >= 300.0 && price.max < 310.0, "{price:?}");
+    }
+
+    #[test]
+    fn auto_scale_includes_an_extra_span_wider_than_the_candles() {
+        let mut state = ChartState::new(800, 400, Timeframe::M5);
+        state.set_candles(rising(200));
+        state.set_bars(180.0, 199.0);
+        state.fit_price_to_visible();
+        let plain = state.viewport.price;
+
+        // Ein Band, das über Hoch (300) und Tief (279) der Kerzen hinausreicht.
+        state.fit_price_to_visible_with(Some((250.0, 340.0)));
+        let wide = state.viewport.price;
+        assert!(wide.min <= 250.0 && wide.max >= 340.0, "{wide:?}");
+        assert!(wide.min < plain.min && wide.max > plain.max);
+
+        // NaN und Unendlich ändern nichts.
+        state.fit_price_to_visible_with(Some((f64::NAN, f64::INFINITY)));
+        assert_eq!(state.viewport.price, plain);
     }
 
     #[test]

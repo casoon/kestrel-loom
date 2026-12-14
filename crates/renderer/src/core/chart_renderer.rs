@@ -219,7 +219,9 @@ pub fn render_chart(state: &mut ChartState, extras: &RenderExtras, renderer: &mu
     }
 
     // Auto-Skalierung vor allem, was Preise abbildet; bei gesperrter Skala ein No-op.
-    state.fit_price_to_visible();
+    // Overlay-Indikatoren (Bänder, Kanäle) zählen mit, sonst ragen sie aus dem Bild.
+    let overlay_extent = overlay_price_extent(indicator_panes, state);
+    state.fit_price_to_visible_with(overlay_extent);
 
     renderer.begin_frame();
 
@@ -556,6 +558,8 @@ pub fn render_chart(state: &mut ChartState, extras: &RenderExtras, renderer: &mu
     render_selected_tool_highlights(state, renderer);
     renderer.clear_clip();
 
+    render_last_price_line(state, main_height, renderer);
+
     render_indicator_panes(indicator_panes, state, renderer);
 
     // Draw crosshair with pixel-perfect rendering
@@ -582,6 +586,9 @@ pub fn render_chart(state: &mut ChartState, extras: &RenderExtras, renderer: &mu
     }
 
     render_axes(state, indicator_panes, renderer);
+    // Die Marken liegen über den deckenden Achsenspalten, daher erst nach den Achsen.
+    render_last_price_label(state, main_height, renderer);
+    render_crosshair_labels(state, indicator_panes, main_height, renderer);
 
     if state.options.show_scrollbar {
         render_scrollbar(state, renderer);
@@ -1003,57 +1010,12 @@ fn render_indicator_panes(
         renderer.fill_rect(0.0, top, content_w, pane_h, bg);
         renderer.fill_rect(content_w, top, price_axis_w, pane_h, bg);
         // Der Titel steht über dem Pane; darunter beginnt die Zeichenfläche.
-        let plot_top = top + PANE_TITLE_BAND_PX;
-        let plot_h = (pane_h - PANE_TITLE_BAND_PX)
-            .min(plot_limit - plot_top)
-            .max(24.0);
+        let (plot_top, plot_h) = pane_plot_area(top, pane_h, plot_limit);
 
         // Alle Linien des Indikators, auf eine gemeinsame Skala gebracht.
-        let visible_time = vp.time_range();
-        let lines: Vec<Vec<(Seconds, f64)>> = pane
-            .series
-            .lines()
-            .map(|line| {
-                line.points
-                    .iter()
-                    .copied()
-                    .filter(|(time, value)| {
-                        *time >= visible_time.start
-                            && *time <= visible_time.end
-                            && value.is_finite()
-                    })
-                    .collect()
-            })
-            .collect();
+        let lines = pane_lines(pane, state);
 
-        if lines.first().map(|l| l.len()).unwrap_or(0) >= 2 {
-            let mut min_v = lines
-                .iter()
-                .flatten()
-                .map(|(_, v)| *v)
-                .fold(f64::INFINITY, f64::min);
-            let mut max_v = lines
-                .iter()
-                .flatten()
-                .map(|(_, v)| *v)
-                .fold(f64::NEG_INFINITY, f64::max);
-            if matches!(
-                pane.indicator_id.as_str(),
-                "rsi" | "stochastic" | "williams_r"
-            ) {
-                min_v = 0.0;
-                max_v = 100.0;
-            }
-            // Rand relativ zur Spanne: eine feste Mindestspanne drückte kleine Werte
-            // (MACD bei niedrigen Kursen) zu einer flachen Linie.
-            let raw_span = (max_v - min_v).abs();
-            let pad = if raw_span > 0.0 {
-                raw_span * 0.1
-            } else {
-                (min_v.abs() * 0.1).max(f64::EPSILON)
-            };
-            min_v -= pad;
-            max_v += pad;
+        if let Some((min_v, max_v)) = pane_value_range(pane, &lines) {
             let span = max_v - min_v;
             let value_to_y = |value: f64| plot_top + plot_h - ((value - min_v) / span) * plot_h;
 
@@ -1104,6 +1066,316 @@ fn render_indicator_panes(
     }
 }
 
+/// Sichtbare, endliche Punkte aller Linien eines Panes.
+fn pane_lines(pane: &IndicatorPane, state: &ChartState) -> Vec<Vec<(Seconds, f64)>> {
+    let visible_time = state.viewport.time_range();
+    pane.series
+        .lines()
+        .map(|line| {
+            line.points
+                .iter()
+                .copied()
+                .filter(|(time, value)| {
+                    *time >= visible_time.start && *time <= visible_time.end && value.is_finite()
+                })
+                .collect()
+        })
+        .collect()
+}
+
+/// Wertebereich eines Panes samt Rand; `None`, wenn zu wenig sichtbare Punkte da sind.
+fn pane_value_range(pane: &IndicatorPane, lines: &[Vec<(Seconds, f64)>]) -> Option<(f64, f64)> {
+    if lines.first().map(|l| l.len()).unwrap_or(0) < 2 {
+        return None;
+    }
+    let mut min_v = lines
+        .iter()
+        .flatten()
+        .map(|(_, v)| *v)
+        .fold(f64::INFINITY, f64::min);
+    let mut max_v = lines
+        .iter()
+        .flatten()
+        .map(|(_, v)| *v)
+        .fold(f64::NEG_INFINITY, f64::max);
+    if matches!(
+        pane.indicator_id.as_str(),
+        "rsi" | "stochastic" | "williams_r"
+    ) {
+        min_v = 0.0;
+        max_v = 100.0;
+    }
+    // Rand relativ zur Spanne: eine feste Mindestspanne drückte kleine Werte
+    // (MACD bei niedrigen Kursen) zu einer flachen Linie.
+    let raw_span = (max_v - min_v).abs();
+    let pad = if raw_span > 0.0 {
+        raw_span * 0.1
+    } else {
+        (min_v.abs() * 0.1).max(f64::EPSILON)
+    };
+    Some((min_v - pad, max_v + pad))
+}
+
+/// Zeichenfläche eines Panes unter dem Titelstreifen: `(plot_top, plot_h)`.
+fn pane_plot_area(top: f64, pane_h: f64, plot_limit: f64) -> (f64, f64) {
+    let plot_top = top + PANE_TITLE_BAND_PX;
+    let plot_h = (pane_h - PANE_TITLE_BAND_PX)
+        .min(plot_limit - plot_top)
+        .max(24.0);
+    (plot_top, plot_h)
+}
+
+/// Kleinster und größter endlicher Wert aller Overlay-Linien im sichtbaren Ausschnitt.
+/// Die Auto-Skalierung bezieht sie ein, damit Bänder nicht aus dem Bild ragen.
+fn overlay_price_extent(
+    indicator_panes: &[IndicatorPane],
+    state: &ChartState,
+) -> Option<(f64, f64)> {
+    let visible_time = state.viewport.time_range();
+    let mut extent: Option<(f64, f64)> = None;
+    for pane in indicator_panes
+        .iter()
+        .filter(|pane| pane.placement() == IndicatorPlacement::Overlay)
+    {
+        for line in pane.series.lines() {
+            for (time, value) in line.points.iter() {
+                if *time < visible_time.start || *time > visible_time.end || !value.is_finite() {
+                    continue;
+                }
+                extent = Some(match extent {
+                    Some((lo, hi)) => (lo.min(*value), hi.max(*value)),
+                    None => (*value, *value),
+                });
+            }
+        }
+    }
+    extent
+}
+
+/// Preismarken der Achse und ihre Nachkommastellen — von Achse, Gitter-Beschriftung
+/// und Fadenkreuz-Marke gemeinsam genutzt, damit alle Zahlen gleich aussehen.
+fn price_axis_ticks(vp: &crate::core::viewport::Viewport) -> (Vec<f64>, usize) {
+    let (min, max) = (vp.price.min, vp.price.max);
+    if vp.log_scale {
+        let step = ticks::nice_step(max - min, TARGET_INTERVALS);
+        (vp.log_grid_prices(6), ticks::step_decimals(step))
+    } else {
+        let t = ticks::price_ticks(min, max, TARGET_INTERVALS);
+        (t.values, t.decimals)
+    }
+}
+
+/// Lesbare Textfarbe (dunkel oder hell) auf einer Füllfarbe.
+fn contrast_text(fill: Color) -> Color {
+    let luma = 0.299 * f64::from(fill.r) + 0.587 * f64::from(fill.g) + 0.114 * f64::from(fill.b);
+    if luma > 150.0 {
+        Color::rgba(14, 19, 28, 1.0)
+    } else {
+        Color::rgba(255, 255, 255, 1.0)
+    }
+}
+
+/// Marke an der Preisachse: gefüllter Kasten mit Wert, vertikal auf `y` zentriert und in
+/// `[top, bottom]` gehalten.
+fn draw_price_tag(
+    renderer: &mut dyn Renderer,
+    width: f64,
+    y: f64,
+    top: f64,
+    bottom: f64,
+    text: &str,
+    fill: Color,
+) {
+    let height = f64::from(LABEL_FONT_PX) + 7.0;
+    let box_y = (y - height / 2.0).clamp(top, (bottom - height).max(top));
+    renderer.fill_rect(
+        width - PRICE_AXIS_WIDTH_PX,
+        box_y,
+        PRICE_AXIS_WIDTH_PX,
+        height,
+        fill,
+    );
+    renderer.draw_text(
+        text,
+        width - 6.0,
+        box_y + height / 2.0,
+        contrast_text(fill),
+        LABEL_FONT_PX,
+        crate::rendering::TextAlign::Right,
+        crate::rendering::TextBaseline::Middle,
+    );
+}
+
+/// Farbe des letzten Schlusskurses nach der Richtung der letzten Kerze.
+fn last_price_color(state: &ChartState, last: &Candle) -> Color {
+    if last.c > last.o {
+        state.options.bullish_color
+    } else if last.c < last.o {
+        state.options.bearish_color
+    } else {
+        state.options.unchanged_color
+    }
+}
+
+/// y des letzten Schlusskurses, wenn er im Hauptbereich liegt.
+fn last_price_y(state: &ChartState, main_height: f64) -> Option<(f64, Color, f64)> {
+    if !state.options.show_last_price {
+        return None;
+    }
+    let last = state.candles().last()?;
+    let y = state.viewport.price_to_y(last.c);
+    (y.is_finite() && y >= 0.0 && y <= main_height)
+        .then(|| (y, last_price_color(state, last), last.c))
+}
+
+/// Gestrichelte Linie auf Höhe des letzten Schlusskurses über die Zeichenfläche.
+fn render_last_price_line(state: &ChartState, main_height: f64, renderer: &mut dyn Renderer) {
+    const DASH_PX: f64 = 4.0;
+    const GAP_PX: f64 = 3.0;
+    let Some((y, color, _)) = last_price_y(state, main_height) else {
+        return;
+    };
+    let line_color = color.with_alpha(0.8);
+    let plot_w = state.viewport.plot_width();
+    let mut x = 0.0;
+    while x < plot_w {
+        renderer.draw_line(x, y, (x + DASH_PX).min(plot_w), y, line_color, 1.0);
+        x += DASH_PX + GAP_PX;
+    }
+}
+
+/// Marke des letzten Schlusskurses an der Preisachse.
+fn render_last_price_label(state: &ChartState, main_height: f64, renderer: &mut dyn Renderer) {
+    let Some((y, color, price)) = last_price_y(state, main_height) else {
+        return;
+    };
+    let (_, decimals) = price_axis_ticks(&state.viewport);
+    let width = f64::from(state.viewport.dimensions.width);
+    draw_price_tag(
+        renderer,
+        width,
+        y,
+        0.0,
+        main_height,
+        &ticks::format_price(price, decimals),
+        color.with_alpha(1.0),
+    );
+}
+
+/// Marken des Fadenkreuzes: Preis an der Preisachse (im Hauptbereich oder auf der Skala
+/// des Indikator-Panes darunter) und Zeitpunkt unter der Zeitachse.
+fn render_crosshair_labels(
+    state: &ChartState,
+    indicator_panes: &[IndicatorPane],
+    main_height: f64,
+    renderer: &mut dyn Renderer,
+) {
+    if !state.options.show_crosshair || !state.crosshair.visible {
+        return;
+    }
+    let vp = &state.viewport;
+    let crosshair = &state.crosshair;
+    let width = f64::from(vp.dimensions.width);
+    let height = f64::from(vp.dimensions.height);
+    let plot_w = vp.plot_width();
+    if crosshair.x > plot_w {
+        return;
+    }
+    let fill = state.options.crosshair_color.with_alpha(1.0);
+    let y = crosshair.y;
+
+    // Preis: Hauptbereich oder Pane unter dem Zeiger.
+    if (0.0..=main_height).contains(&y) {
+        let (_, decimals) = price_axis_ticks(vp);
+        draw_price_tag(
+            renderer,
+            width,
+            y,
+            0.0,
+            main_height,
+            &ticks::format_price(vp.y_to_price(y), decimals),
+            fill,
+        );
+    } else if let Some((value, decimals, plot_top, plot_bottom)) =
+        pane_value_at(state, indicator_panes, y)
+    {
+        draw_price_tag(
+            renderer,
+            width,
+            y,
+            plot_top,
+            plot_bottom,
+            &ticks::format_price(value, decimals),
+            fill,
+        );
+    }
+
+    // Zeit: an der Kerze, auf der das Fadenkreuz einrastet.
+    if vp.bar_count() > 0 {
+        let bar = vp
+            .x_to_bar(crosshair.x)
+            .round()
+            .clamp(0.0, vp.bar_count() as f64 - 1.0);
+        let x = vp.bar_to_x(bar);
+        if let Some(time) = vp.bar_index().index_to_time(bar as usize) {
+            let with_time = state.timeframe.duration_secs() < 86_400;
+            let label = crate::core::time_axis::crosshair_label(
+                time,
+                vp.timezone_offset_minutes,
+                with_time,
+            );
+            let box_w = label.chars().count() as f64 * 6.4 + 12.0;
+            let box_h = f64::from(LABEL_FONT_PX) + 7.0;
+            let box_x = (x - box_w / 2.0).clamp(0.0, (plot_w - box_w).max(0.0));
+            let box_y = height - TIME_AXIS_HEIGHT_PX + (TIME_AXIS_HEIGHT_PX - box_h) / 2.0;
+            renderer.fill_rect(box_x, box_y, box_w, box_h, fill);
+            renderer.draw_text(
+                &label,
+                box_x + box_w / 2.0,
+                box_y + box_h / 2.0,
+                contrast_text(fill),
+                LABEL_FONT_PX,
+                crate::rendering::TextAlign::Center,
+                crate::rendering::TextBaseline::Middle,
+            );
+        }
+    }
+}
+
+/// Wert auf der Skala des Indikator-Panes bei `y`: `(Wert, Nachkommastellen, plot_top,
+/// plot_bottom)`. Dieselbe Geometrie wie `render_indicator_panes`.
+fn pane_value_at(
+    state: &ChartState,
+    indicator_panes: &[IndicatorPane],
+    y: f64,
+) -> Option<(f64, usize, f64, f64)> {
+    if indicator_panes.is_empty() || state.candles().len() < 3 {
+        return None;
+    }
+    let height = f64::from(state.viewport.dimensions.height);
+    let mut top = height * (1.0 - pane_height_total(indicator_panes)).max(0.38);
+    let plot_limit = height
+        - TIME_AXIS_HEIGHT_PX
+        - if state.options.show_scrollbar {
+            SCROLLBAR_HEIGHT
+        } else {
+            0.0
+        };
+    for pane in indicator_panes.iter().filter(|pane| pane.has_own_pane()) {
+        let pane_h = (height * pane.height_fraction).max(56.0);
+        let (plot_top, plot_h) = pane_plot_area(top, pane_h, plot_limit);
+        if y >= plot_top && y <= plot_top + plot_h {
+            let (min_v, max_v) = pane_value_range(pane, &pane_lines(pane, state))?;
+            let value = min_v + (plot_top + plot_h - y) / plot_h * (max_v - min_v);
+            let decimals =
+                ticks::price_ticks(min_v, max_v, (plot_h / 40.0).clamp(2.0, 4.0)).decimals;
+            return Some((value, decimals, plot_top, plot_top + plot_h));
+        }
+        top += pane_h;
+    }
+    None
+}
+
 fn render_axes(state: &ChartState, indicator_panes: &[IndicatorPane], renderer: &mut dyn Renderer) {
     let vp = &state.viewport;
     let width = vp.dimensions.width as f64;
@@ -1122,13 +1394,7 @@ fn render_axes(state: &ChartState, indicator_panes: &[IndicatorPane], renderer: 
     // dichter Lage nur jede n-te beschriftet — das Gitter bleibt an allen.
     let (min, max) = (vp.price.min, vp.price.max);
     if max > min {
-        let (values, decimals): (Vec<f64>, usize) = if vp.log_scale {
-            let step = ticks::nice_step(max - min, TARGET_INTERVALS);
-            (vp.log_grid_prices(6), ticks::step_decimals(step))
-        } else {
-            let t = ticks::price_ticks(min, max, TARGET_INTERVALS);
-            (t.values, t.decimals)
-        };
+        let (values, decimals) = price_axis_ticks(vp);
         let price_y = |price: f64| {
             if vp.log_scale {
                 let (lo, hi) = (min.max(1e-10).ln(), max.max(1e-10).ln());

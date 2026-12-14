@@ -200,6 +200,21 @@ fn bucket(local: i64, unit: TickUnit) -> i64 {
     }
 }
 
+/// Beschriftung der Fadenkreuz-Marke: Datum, bei Zeitrahmen unter einem Tag auch Uhrzeit,
+/// in der Ortszeit des Charts (`timezone_offset_minutes`).
+pub fn crosshair_label(time: Seconds, timezone_offset_minutes: i32, with_time: bool) -> String {
+    let local = time.get() + timezone_offset_minutes as i64 * 60;
+    let Some(dt) = DateTime::from_timestamp(local, 0) else {
+        return local.to_string();
+    };
+    let format = if with_time {
+        "%Y-%m-%d %H:%M"
+    } else {
+        "%Y-%m-%d"
+    };
+    dt.format(format).to_string()
+}
+
 /// Beschriftung eines lokalen Zeitstempels für die gewählte Stufe.
 fn format_label(local: i64, unit: TickUnit, major: bool) -> String {
     let Some(dt) = DateTime::from_timestamp(local, 0) else {
@@ -239,6 +254,14 @@ mod tests {
             first: -0.5,
             last: index.len() as f64 - 0.5,
         }
+    }
+
+    #[test]
+    fn the_crosshair_label_follows_the_timezone() {
+        let time = Seconds::new(FRIDAY_MIDNIGHT + 23 * H1 + 5 * 60);
+        assert_eq!(crosshair_label(time, 0, true), "2026-09-11 23:05");
+        assert_eq!(crosshair_label(time, 120, true), "2026-09-12 01:05");
+        assert_eq!(crosshair_label(time, 120, false), "2026-09-12");
     }
 
     #[test]
