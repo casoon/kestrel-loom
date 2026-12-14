@@ -19,12 +19,18 @@ This file was started after 0.1.0; the entries for 0.2.0 are drawn from the git 
 - **Indicators:** display kinds per output line, kept as a table in the core because kestrel-chartkit has no render hints: histogram outputs (MACD, PPO, KST, TRIX, WaveTrend, Klinger) are drawn as bars from zero, colored by sign and lighter while they shrink; Parabolic SAR is drawn as dots; unknown lines stay lines.
 - **Indicators:** dashed reference lines in the pane: the thresholds kestrel-chartkit marks in its parameter specification (RSI overbought and oversold, Williams %R, CCI, MFI and others) at the values of the instance's current parameters, and a zero line for oscillators that swing around a center (MACD).
 - **JavaScript:** `onCrosshair(cb)` reports the bar under the crosshair with its candle and indicator values whenever the bar changes or the crosshair leaves the chart.
+- **JavaScript:** `onToolsChange(cb)` reports the drawings after every change (place, finished drag, delete, undo, redo, clear), so a page can save without polling; `onTextRequest(cb)` reports a text anchor that waits for its label.
+- **JavaScript:** the façade reports the cursor shape at a point (`cursorAt(x, y)`: `row-resize`, `crosshair`, `grab`, `move`, scrollbar shapes) and the wrapper sets `canvas.style.cursor` from it; Esc, Delete and Backspace reach the chart while the canvas has focus.
 - **Pages:** the project site is available in English and German: start page and demo at `/de/` and `/de/demo/`, with a language switch in the header and `hreflang` links; the documentation stays English.
 - **Pages:** the demo is a small workspace: timeframes, chart types, drawing tools, presets, the indicator library grouped by family with search and parameter fields, view switches and a legend with the values under the crosshair.
 - **Pages:** project site with a live demo and the documentation.
 - **Pages:** the footer links the matching CASOON service page.
+- **Panes:** the separator between the price chart and the first indicator pane, and between indicator panes, can be dragged to resize them; the cursor is `row-resize` over it, and a double click restores the default heights. A pane keeps at least 56 px and the panes take at most 62 % of the chart.
 - **Price scale:** the last close is drawn as a dashed line colored by the direction of the last candle, with a box on the price axis; `view.lastPrice(on?)` switches it, on by default.
 - **Time axis:** `view.timeframe(tf)` switches the bar duration at runtime; it used to be fixed when the chart was created.
+- **Tools:** `tools.arm(kind)` places a drawing with the mouse (`trend`, `hline`, `vline`, `rect`, `fib`, `ellipse`, `text`): a preview follows the pointer between clicks, the magnet applies, Esc cancels, `tools.arm(null)` disarms and the chart does not pan meanwhile. `tools.armed()` reports the armed tool and its placed clicks.
+- **Tools:** selected drawings show handles on their anchors; dragging a handle moves that anchor, dragging the drawing moves all of it, a click selects, a click on empty chart deselects, Delete or Backspace removes the selection. Every placement, finished drag and deletion is one undo step.
+- **Tools:** the text tool sets its anchor and waits for a label, since the chart cannot open a prompt: `tools.pendingText()`, `tools.commitText(text)` and `tools.cancelText()` answer `onTextRequest`.
 
 ### Changed
 
@@ -35,9 +41,11 @@ This file was started after 0.1.0; the entries for 0.2.0 are drawn from the git 
 - **Indicators:** ZigZag is drawn as straight segments between its pivots, placed on the pivot bar, instead of a step line that carries the last pivot forward.
 - **JavaScript:** the render loop requests frames only after input, an API call or while a glide is running; an untouched chart does no work between frames.
 - **Pages:** the project site uses the current shared theme (0.27.0).
+- **Pages:** the demo places drawing tools with `tools.arm` instead of its own click handling; the toolbar follows the armed state, and a drawing can be selected, moved by its handles and deleted.
 - **Pages:** the demo adds an indicator once per click, its Trend preset is EMA 20, EMA 50, Supertrend and MACD, and the legend shows the values of every instance under the crosshair, taken from `indicators.valuesAt()` and `onCrosshair`.
 - **Price scale:** auto-scaling includes overlay indicators (Bollinger, Keltner, Supertrend, Donchian), so their bands are no longer clipped.
 - **Price scale:** the price range follows the bars in view while zooming, panning or scrolling, as long as the price axis is not locked; dragging the chart vertically or scaling the price axis locks it, a double click or `view.resetPriceScale()` releases it.
+- **Tools:** the undo history lives in the core instead of the WASM façade, and generated tool ids skip ids that exist, so placing after an undo no longer replaces a drawing.
 - **Rendering:** the canvas renderer sets fill, stroke and font only when they change, which shortens each frame.
 
 ### Fixed

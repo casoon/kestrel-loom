@@ -114,12 +114,59 @@ export async function createChart(canvas, options = {}) {
     };
     for (const cb of [...crosshairListeners]) cb(event);
   }
+
+  // Beobachter der Zeichnungen: `onToolsChange` meldet jede Änderung (Setzen, Ziehen,
+  // Löschen, Rückgängig, Wiederholen, Leeren), `onTextRequest` einen gesetzten
+  // Textanker, der auf seine Beschriftung wartet. Der Kern zählt die Änderungen;
+  // hier wird nur verglichen, nicht gefragt.
+  const toolsListeners = new Set();
+  const textListeners = new Set();
+  let toolsRevision = chart.getToolsRevision();
+  let textPending = false;
+  function notifyTools() {
+    const revision = chart.getToolsRevision();
+    if (revision !== toolsRevision) {
+      toolsRevision = revision;
+      if (toolsListeners.size > 0) {
+        const tools = parse(chart.getTools(), []);
+        for (const cb of [...toolsListeners]) cb(tools);
+      }
+    }
+    const pending = chart.hasPendingText();
+    if (pending !== textPending) {
+      textPending = pending;
+      if (pending && textListeners.size > 0) {
+        const at = parse(chart.getPendingText(), null);
+        for (const cb of [...textListeners]) {
+          // Eine Antwort (commitText, cancelText) erledigt die Anfrage für alle.
+          if (!chart.hasPendingText()) break;
+          cb(at);
+        }
+      }
+    }
+  }
+
+  // Cursor-Form unter dem Zeiger: Größenänderung an Trennlinien, Greifhand an
+  // Zeitleiste und Ankern, Fadenkreuz bei bereitliegendem Werkzeug. Nach jeder
+  // Eingabe und jedem API-Aufruf neu gelesen, damit `tools.arm()` sie auch ohne
+  // Mausbewegung ändert.
+  let pointer = null;
+  function refreshCursor() {
+    if (autoInput && pointer) canvas.style.cursor = chart.cursorAt(...pointer);
+  }
+  // Was nach jeder Eingabe und jedem Aufruf nachzuziehen ist.
+  function settle() {
+    notifyTools();
+    refreshCursor();
+  }
+
   // Jede Eingabe kann den Zustand ändern: danach einen Frame anfordern. `wake` ist
   // erst weiter unten definiert, wird aber erst beim Ereignis gerufen.
   const on = (target, type, handler, opts) => {
     const wrapped = (e) => {
       handler(e);
       notifyCrosshair();
+      settle();
       wake();
     };
     target.addEventListener(type, wrapped, opts);
@@ -139,12 +186,14 @@ export async function createChart(canvas, options = {}) {
     on(canvas, 'mousedown', (e) => chart.onMouseDown(...local(e), e.button));
     on(canvas, 'mousemove', (e) => {
       const [x, y] = local(e);
+      pointer = [x, y];
       chart.onMouseMove(x, y);
-      // Greifhand über dem Griff, Größenänderung an seinen Rändern.
-      canvas.style.cursor = chart.scrollbarCursorAt(x, y);
     });
     on(window, 'mouseup', (e) => chart.onMouseUp(...local(e), e.button));
-    on(canvas, 'mouseleave', () => chart.onMouseLeave());
+    on(canvas, 'mouseleave', () => {
+      pointer = null;
+      chart.onMouseLeave();
+    });
     on(canvas, 'dblclick', (e) => chart.onDoubleClick(...local(e)));
     // Das Rad gehört dem Chart nur, wenn es etwas Eindeutiges meint: Zoom
     // (⌘/Strg oder Pinch — macOS meldet Pinch als Strg + Rad) oder waagrechtes
@@ -217,6 +266,8 @@ export async function createChart(canvas, options = {}) {
     canvas.style.outline = 'none';
     const chartKeys = new Set([
       'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', '+', '=', '-', '_', 'Home', 'h',
+      // Werkzeuge: Esc bricht das Setzen ab, Entf löscht die Auswahl.
+      'Escape', 'Delete', 'Backspace',
     ]);
     on(canvas, 'keydown', (e) => {
       if (e.metaKey || e.ctrlKey || e.altKey || !chartKeys.has(e.key)) return;
@@ -276,6 +327,7 @@ export async function createChart(canvas, options = {}) {
   // Schleife zeichnet nur, wenn der Aufruf den Zustand wirklich verändert hat.
   const waking = (fn) => (...args) => {
     const result = fn(...args);
+    settle();
     wake();
     return result;
   };
@@ -411,6 +463,30 @@ export async function createChart(canvas, options = {}) {
       ellipse: (id, from, to) => chart.createEllipse(id, t(from.time), from.price, t(to.time), to.price),
       fibonacci: (id, from, to) => chart.createFibonacci(id, t(from.time), from.price, t(to.time), to.price),
       textLabel: (id, at, text) => chart.createTextLabel(id, t(at.time), at.price, text),
+      /**
+       * Legt ein Werkzeug bereit: die nächsten Klicks setzen es, eine Vorschau folgt dem
+       * Zeiger, der Magnet (`magnet()`) rastet auf Kerzenpunkte. `kind`: `'trend'`,
+       * `'hline'`, `'vline'`, `'rect'`, `'fib'`, `'ellipse'` oder `'text'`; `null` nimmt es
+       * weg. Esc bricht ab. Nach dem Setzen ist das Werkzeug wieder weg und die neue
+       * Zeichnung ausgewählt. Gewählte Zeichnungen zeigen Anker; ein Anker zieht den
+       * Punkt, der Körper die ganze Zeichnung, Entf löscht. Jede Änderung ist ein
+       * Schritt für `undo()`.
+       */
+      arm: (kind) => chart.armTool(kind ?? undefined),
+      /** Das bereitliegende Werkzeug mit der Zahl schon gesetzter Klicks (`{ kind, placed }`) oder `null`. */
+      armed: () => {
+        const kind = chart.getArmedTool();
+        return kind ? { kind, placed: chart.getArmedProgress() } : null;
+      },
+      /**
+       * Der Textanker, der auf seine Beschriftung wartet (`{ time, price }`), oder `null`.
+       * Das Textwerkzeug setzt erst mit `commitText`; `onTextRequest` meldet den Anker.
+       */
+      pendingText: () => parse(chart.getPendingText(), null),
+      /** Setzt den wartenden Textanker mit dieser Beschriftung; gibt die ID oder `null` (leerer Text). */
+      commitText: (text) => chart.commitText(text) || null,
+      /** Verwirft den wartenden Textanker. */
+      cancelText: () => chart.cancelText(),
       remove: (id) => chart.removeTool(id),
       clear: () => chart.clearTools(),
       all: () => parse(chart.getTools(), []),
@@ -449,10 +525,33 @@ export async function createChart(canvas, options = {}) {
       return () => crosshairListeners.delete(cb);
     },
 
+    /**
+     * Ruft `cb(tools)` mit allen Zeichnungen (wie `tools.all()`), nachdem sich etwas an
+     * ihnen geändert hat: Setzen, Ziehen eines Ankers oder einer Zeichnung, Löschen,
+     * `undo`, `redo`, `clear`. Zum Speichern ohne Abfragen. Gibt eine Funktion zum
+     * Abmelden zurück.
+     */
+    onToolsChange(cb) {
+      toolsListeners.add(cb);
+      return () => toolsListeners.delete(cb);
+    },
+
+    /**
+     * Ruft `cb({ time, price })`, wenn das Textwerkzeug einen Anker gesetzt hat und die
+     * Beschriftung fehlt. Antwort mit `tools.commitText(text)` oder `tools.cancelText()`.
+     * Der Chart kann selbst keine Eingabe öffnen. Gibt eine Funktion zum Abmelden zurück.
+     */
+    onTextRequest(cb) {
+      textListeners.add(cb);
+      return () => textListeners.delete(cb);
+    },
+
     /** Ereignisse abhängen, Schleife stoppen, WASM-Objekt freigeben. */
     destroy() {
       running = false;
       crosshairListeners.clear();
+      toolsListeners.clear();
+      textListeners.clear();
       if (frame !== null) cancelAnimationFrame(frame);
       for (const off of teardown) off();
       chart.free();

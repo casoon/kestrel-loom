@@ -187,6 +187,8 @@ pub struct ChartState {
     pub timeframe: Timeframe,
     pub tool_manager: crate::tools::ToolManager,
     pub selected_tools: Vec<String>,
+    /// Bereitliegendes Werkzeug, Vorschau, laufende Änderung und Verlauf.
+    pub tool_input: crate::tools::ToolInput,
     pub magnet_mode: MagnetMode,
     dirty: bool,
 }
@@ -207,6 +209,7 @@ impl ChartState {
             timeframe,
             tool_manager: crate::tools::ToolManager::new(),
             selected_tools: Vec::new(),
+            tool_input: crate::tools::ToolInput::default(),
             magnet_mode: MagnetMode::Off,
             dirty: true,
         }

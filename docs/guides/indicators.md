@@ -50,6 +50,10 @@ chart.indicators.layout();                // panes with their height fractions
 chart.indicators.height(pane, 0.25);      // a quarter of the chart height
 ```
 
+With the mouse: drag the separator between the price chart and a pane, or between two panes
+(the cursor is `row-resize` over it), and double-click it to restore the default heights. A pane
+keeps at least 56 px; together the panes take at most 62 % of the chart height.
+
 ## Incremental updates
 
 Each indicator is fed with `on_bar` per new bar. Appending a candle does not recompute a

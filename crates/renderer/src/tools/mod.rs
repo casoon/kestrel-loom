@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 pub mod ellipse;
 pub mod fibonacci_retracement;
 pub mod horizontal_line;
+pub mod input;
 pub mod rectangle;
 pub mod text_label;
 pub mod trendline;
@@ -16,6 +17,7 @@ pub mod vertical_line;
 pub use ellipse::Ellipse;
 pub use fibonacci_retracement::FibonacciRetracement;
 pub use horizontal_line::HorizontalLine;
+pub use input::{ActiveEdit, EditDrag, ToolInput, ToolKind};
 pub use rectangle::Rectangle;
 pub use text_label::TextLabel;
 pub use trendline::TrendLine;
@@ -153,10 +155,17 @@ impl ToolManager {
     }
 
     /// Generate next tool ID
+    ///
+    /// Überspringt vergebene IDs: nach Rückgängig/Wiederholen steht der Zähler
+    /// wieder bei 1, und ein Werkzeug mit derselben ID würde das vorhandene ersetzen.
     pub fn generate_id(&mut self, prefix: &str) -> String {
-        let id = format!("{}-{}", prefix, self.next_id);
-        self.next_id += 1;
-        id
+        loop {
+            let id = format!("{}-{}", prefix, self.next_id);
+            self.next_id += 1;
+            if self.get_tool(&id).is_none() {
+                return id;
+            }
+        }
     }
 
     /// Render all tools

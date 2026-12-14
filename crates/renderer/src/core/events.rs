@@ -1,7 +1,9 @@
 //! Event System - Handle mouse/touch interactions (pan, zoom, click)
 
 use super::chart_renderer::scrollbar_geometry;
+use super::chart_renderer::IndicatorPane;
 use super::chart_state::{ChartState, InteractionState};
+use super::pane_resize::{reset_pane_heights, separator_at, PaneDrag};
 use super::scrollbar::ScrollbarHit;
 use super::wheel::{WheelGesture, WheelInput, WheelInterpreter};
 
@@ -109,6 +111,11 @@ pub struct EventHandler {
     last_touch_ts: f64,
     touch_vx: f64,
     touch_vy: f64,
+    /// Laufendes Ziehen einer Trennlinie zwischen zwei Panes.
+    pane_drag: Option<PaneDrag>,
+    /// Der Klick hat ein Werkzeug gesetzt oder gegriffen: den Doppelklick, der
+    /// ihm folgt, nicht als „Ansicht zurücksetzen“ deuten.
+    swallow_double_click: bool,
 }
 
 impl EventHandler {
@@ -126,6 +133,8 @@ impl EventHandler {
             last_touch_ts: 0.0,
             touch_vx: 0.0,
             touch_vy: 0.0,
+            pane_drag: None,
+            swallow_double_click: false,
         }
     }
 
@@ -185,15 +194,26 @@ impl EventHandler {
 
     /// Handle mouse event and update chart state
     pub fn handle_mouse_event(&mut self, event: MouseEvent, state: &mut ChartState) {
+        self.handle_mouse_event_with_panes(event, state, &mut []);
+    }
+
+    /// Wie [`Self::handle_mouse_event`], mit den Indikator-Panes des Charts: ihre
+    /// Trennlinien lassen sich ziehen (Höhe) und per Doppelklick zurücksetzen.
+    pub fn handle_mouse_event_with_panes(
+        &mut self,
+        event: MouseEvent,
+        state: &mut ChartState,
+        panes: &mut [IndicatorPane],
+    ) {
         match event {
             MouseEvent::Down { x, y, button } => {
-                self.handle_mouse_down(x, y, button, state);
+                self.handle_mouse_down(x, y, button, state, panes);
             }
             MouseEvent::Up { x, y, button } => {
                 self.handle_mouse_up(x, y, button, state);
             }
             MouseEvent::Move { x, y } => {
-                self.handle_mouse_move(x, y, state);
+                self.handle_mouse_move(x, y, state, panes);
             }
             MouseEvent::Wheel(input) => {
                 self.handle_wheel(input, state);
@@ -201,22 +221,73 @@ impl EventHandler {
             MouseEvent::Leave => {
                 self.handle_mouse_leave(state);
             }
-            MouseEvent::DoubleClick { x: _, y: _ } => {
-                self.handle_double_click(state);
+            MouseEvent::DoubleClick { x, y } => {
+                self.handle_double_click(x, y, state, panes);
             }
         }
     }
 
-    fn handle_mouse_down(&mut self, x: f64, y: f64, button: MouseButton, state: &mut ChartState) {
+    /// Die Trennlinie unter `y`, solange die Panes überhaupt gezeichnet werden.
+    fn separator_under(state: &ChartState, panes: &[IndicatorPane], y: f64) -> Option<usize> {
+        if state.candles().len() < 3 {
+            return None;
+        }
+        separator_at(panes, f64::from(state.viewport.dimensions.height), y)
+    }
+
+    /// Cursor-Form an dieser Stelle: Größenänderung über einer Trennlinie, Greifhand
+    /// an Zeitleiste und Ankern, Fadenkreuz bei bereitliegendem Werkzeug. `None`
+    /// heißt: Standard.
+    pub fn cursor_at(
+        &self,
+        x: f64,
+        y: f64,
+        state: &ChartState,
+        panes: &[IndicatorPane],
+    ) -> Option<&'static str> {
+        if self.pane_drag.is_some() {
+            return Some("row-resize");
+        }
+        if let Some(cursor) = state.scrollbar_cursor(x, y) {
+            return Some(cursor);
+        }
+        if Self::separator_under(state, panes, y).is_some() {
+            return Some("row-resize");
+        }
+        state.tool_cursor(x, y)
+    }
+
+    fn handle_mouse_down(
+        &mut self,
+        x: f64,
+        y: f64,
+        button: MouseButton,
+        state: &mut ChartState,
+        panes: &mut [IndicatorPane],
+    ) {
         if button != MouseButton::Left {
             return;
         }
 
         self.stop_momentum();
+        self.swallow_double_click = false;
 
         // Die Zeitleiste hat Vorrang: sie liegt über dem Chart, und ein Klick
         // dort darf nicht als Pan des Kursbilds ankommen.
         if state.options.show_scrollbar && self.grab_scrollbar(x, y, state) {
+            return;
+        }
+
+        // Die Trennlinie zwischen Panes: ziehen ändert die Höhen.
+        if let Some(separator) = Self::separator_under(state, panes, y) {
+            self.pane_drag = Some(PaneDrag::begin(panes, separator, y));
+            return;
+        }
+
+        // Ein bereitliegendes Werkzeug setzt, sonst greift ein Anker oder eine
+        // Zeichnung — in beiden Fällen verschiebt der Klick nicht den Chart.
+        if state.tool_press(x, y) {
+            self.swallow_double_click = true;
             return;
         }
 
@@ -294,11 +365,25 @@ impl EventHandler {
     fn handle_mouse_up(&mut self, _x: f64, _y: f64, button: MouseButton, state: &mut ChartState) {
         if button == MouseButton::Left {
             self.is_dragging = false;
+            self.pane_drag = None;
+            state.tool_release();
             state.end_interaction();
         }
     }
 
-    fn handle_mouse_move(&mut self, x: f64, y: f64, state: &mut ChartState) {
+    fn handle_mouse_move(
+        &mut self,
+        x: f64,
+        y: f64,
+        state: &mut ChartState,
+        panes: &mut [IndicatorPane],
+    ) {
+        if let Some(drag) = &self.pane_drag {
+            drag.apply(panes, f64::from(state.viewport.dimensions.height), y);
+            state.mark_dirty();
+            return;
+        }
+
         if state.is_scrolling() {
             self.drag_scrollbar(x, state);
             // Der Zeiger steuert weiter den Griff — das Fadenkreuz folgt ihm
@@ -319,7 +404,9 @@ impl EventHandler {
             self.last_drag_x = x;
             self.last_drag_y = y;
         } else {
-            // Update crosshair position
+            // Eine gezogene Zeichnung, die Vorschau und der Anker unter dem Zeiger
+            // laufen im Werkzeug-System; das Fadenkreuz folgt dem Zeiger immer.
+            state.tool_move(x, y);
             state.update_crosshair(x, y);
         }
     }
@@ -349,11 +436,30 @@ impl EventHandler {
 
     fn handle_mouse_leave(&mut self, state: &mut ChartState) {
         self.is_dragging = false;
+        self.pane_drag = None;
+        state.tool_pointer_left();
         state.hide_crosshair();
         state.end_interaction();
     }
 
-    fn handle_double_click(&mut self, state: &mut ChartState) {
+    fn handle_double_click(
+        &mut self,
+        _x: f64,
+        y: f64,
+        state: &mut ChartState,
+        panes: &mut [IndicatorPane],
+    ) {
+        // Der Doppelklick zweier Klicks, die ein Werkzeug gesetzt haben, gehört
+        // dem Werkzeug; bei bereitliegendem Werkzeug gibt es nichts zurückzusetzen.
+        if std::mem::take(&mut self.swallow_double_click) || state.tool_input.armed.is_some() {
+            return;
+        }
+        // Auf einer Trennlinie: Höhen der Panes zurück auf den Standard.
+        if Self::separator_under(state, panes, y).is_some() {
+            reset_pane_heights(panes);
+            state.mark_dirty();
+            return;
+        }
         // Reset view to fit all data — inklusive Preissperre, die ein
         // vertikales Verschieben gesetzt haben kann.
         state.reset_view();
@@ -364,6 +470,12 @@ impl EventHandler {
         match event {
             TouchEvent::Start { x, y, timestamp_ms } => {
                 self.stop_momentum();
+                // Ein bereitliegendes Werkzeug setzt mit dem Antippen.
+                if state.tool_input.armed.is_some() {
+                    state.tool_move(x, y);
+                    state.tool_press(x, y);
+                    return;
+                }
                 self.is_dragging = true;
                 self.last_drag_x = x;
                 self.last_drag_y = y;
@@ -430,6 +542,12 @@ impl EventHandler {
                 "+" | "=" => state.zoom(0.9, None),
                 "-" | "_" => state.zoom(1.1, None),
                 "Home" | "h" => state.reset_view(),
+                "Escape" => {
+                    state.cancel_tool_input();
+                }
+                "Delete" | "Backspace" => {
+                    state.delete_selection();
+                }
                 _ => {}
             },
             KeyboardEvent::KeyUp { key: _ } => {
