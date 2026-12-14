@@ -45,6 +45,12 @@ const parse = (json, fallback) => {
  * @param {boolean} [options.autoResize=true]  ResizeObserver anhängen
  * @param {boolean} [options.autoInput=true]   Maus/Touch/Tastatur verdrahten
  * @param {boolean} [options.autoRender=true]  Zeichenschleife starten
+ * @param {'chart'|'page'} [options.wheel='chart']  Wem das Rad über dem Plot gehört.
+ *   `'chart'`: jedes Rad-Ereignis — senkrechtes Wischen und Pinch zoomen die Zeit,
+ *   waagrechtes Wischen verschiebt, die Seite scrollt über dem Chart nicht. `'page'`
+ *   für Seiten, die scrollen: nur ⌘/Strg, Pinch und waagrechtes Wischen gehören dem
+ *   Chart, senkrechtes Wischen scrollt die Seite. Auf den Achsen verbraucht der Chart
+ *   das Rad in beiden Modi (Preisachse: Preis skalieren, Zeitachse: Zeit skalieren).
  */
 export async function createChart(canvas, options = {}) {
   const {
@@ -54,6 +60,7 @@ export async function createChart(canvas, options = {}) {
     autoResize = true,
     autoInput = true,
     autoRender = true,
+    wheel = 'chart',
   } = options;
 
   await init();
@@ -89,6 +96,7 @@ export async function createChart(canvas, options = {}) {
   attached = true;
   chart.setTheme(dark);
   if (palette) chart.setPalette(JSON.stringify(palette));
+  chart.setWheelMode(wheel);
 
   const teardown = [];
 
@@ -195,33 +203,25 @@ export async function createChart(canvas, options = {}) {
       chart.onMouseLeave();
     });
     on(canvas, 'dblclick', (e) => chart.onDoubleClick(...local(e)));
-    // Das Rad gehört dem Chart nur, wenn es etwas Eindeutiges meint: Zoom
-    // (⌘/Strg oder Pinch — macOS meldet Pinch als Strg + Rad) oder waagrechtes
-    // Wischen. Alles andere ist Seitenscrollen und bleibt es. Eine begonnene Geste
-    // behält ihre Deutung, damit ein leicht schräger Wisch nicht mittendrin an
-    // die Seite fällt.
-    let wheelGestureUntil = 0;
+    // Der Kern entscheidet nach Zone und Modus, ob der Chart das Rad-Ereignis
+    // verbraucht (`onWheel` gibt `true`). Nur dann wird die Seite am Scrollen
+    // gehindert — im Modus `'page'` bleibt senkrechtes Wischen über dem Plot bei
+    // der Seite. Vollständig durchreichen: erst aus deltaX, ctrlKey, deltaMode und
+    // Zeitstempel zusammen lässt sich Trackpad von Mausrad unterscheiden. ⌘ zählt
+    // wie Strg: Zoom.
     on(
       canvas,
       'wheel',
       (e) => {
-        const zoom = e.ctrlKey || e.metaKey;
-        const horizontal = Math.abs(e.deltaX) > Math.abs(e.deltaY) * 2;
-        const inGesture = e.timeStamp < wheelGestureUntil;
-        if (!zoom && !horizontal && !inGesture) return;
-        e.preventDefault();
-        wheelGestureUntil = e.timeStamp + 200;
-        // Vollständig durchreichen: erst aus deltaX, ctrlKey, deltaMode und
-        // Zeitstempel zusammen lässt sich Trackpad von Mausrad unterscheiden.
-        // ⌘ zählt für den Kern wie Strg: Zoom.
-        chart.onWheel(
+        const consumed = chart.onWheel(
           ...local(e),
           e.deltaX,
           e.deltaY,
-          zoom,
+          e.ctrlKey || e.metaKey,
           e.deltaMode,
           e.timeStamp,
         );
+        if (consumed) e.preventDefault();
       },
       { passive: false },
     );

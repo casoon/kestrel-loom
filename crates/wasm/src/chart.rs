@@ -9,7 +9,7 @@ use web_sys::HtmlCanvasElement;
 use kestrel_loom::core::wheel_zoom_factor;
 use kestrel_loom::core::{
     Candle, ChartState, EventHandler, FootprintCandle, KeyboardEvent, MouseButton, MouseEvent,
-    Seconds, Timeframe, TouchEvent, WheelInput,
+    Seconds, Timeframe, TouchEvent, WheelInput, WheelMode,
 };
 
 use crate::canvas2d::Canvas2DRenderer;
@@ -346,6 +346,12 @@ impl WasmChart {
     /// soll — ein Trackpad und ein klassisches Rad senden dasselbe Ereignis.
     /// `delta_mode`: 0 = Pixel, 1 = Zeilen, 2 = Seiten. `timestamp_ms` ist
     /// `event.timeStamp` und hält zusammen, was zu einer Wischgeste gehört.
+    ///
+    /// Über dem Plot zoomt senkrechtes Wischen (wie Pinch) die Zeit, waagrechtes
+    /// verschiebt; über der Preisachse skaliert es den Preis, über der Zeitachse die
+    /// Zeit am rechten Rand. Gibt `true`, wenn der Chart das Ereignis verbraucht hat —
+    /// nur dann `preventDefault` rufen. Im Modus `"page"` (`setWheelMode`) gibt der
+    /// Plot senkrechtes Wischen an die Seite zurück.
     #[wasm_bindgen(js_name = onWheel)]
     #[allow(clippy::too_many_arguments)]
     pub fn on_wheel(
@@ -357,21 +363,38 @@ impl WasmChart {
         ctrl_key: bool,
         delta_mode: u32,
         timestamp_ms: f64,
-    ) {
-        let event = MouseEvent::Wheel(WheelInput {
-            x,
-            y,
-            delta_x,
-            delta_y,
-            ctrl_key,
-            delta_mode,
-            timestamp_ms,
-        });
-        self.event_handler.handle_mouse_event_with_panes(
-            event,
+    ) -> bool {
+        self.event_handler.handle_wheel(
+            WheelInput {
+                x,
+                y,
+                delta_x,
+                delta_y,
+                ctrl_key,
+                delta_mode,
+                timestamp_ms,
+            },
             &mut self.state,
-            &mut self.indicator_panes,
-        );
+            &self.indicator_panes,
+        )
+    }
+
+    /// Wem das Rad über dem Plot gehört: `"chart"` (Standard, jedes Ereignis) oder
+    /// `"page"` (nur Zoom und waagrechtes Wischen, sonst scrollt die Seite). Auf den
+    /// Achsen verbraucht der Chart das Rad in beiden Modi.
+    #[wasm_bindgen(js_name = setWheelMode)]
+    pub fn set_wheel_mode(&mut self, mode: &str) -> Result<(), JsValue> {
+        let mode = match mode {
+            "chart" => WheelMode::Chart,
+            "page" => WheelMode::Page,
+            other => {
+                return Err(JsValue::from_str(&format!(
+                    "unbekannter Rad-Modus: {other} (chart oder page)"
+                )))
+            }
+        };
+        self.event_handler.set_wheel_mode(mode);
+        Ok(())
     }
 
     /// Veraltet — nur noch für Einbindungen, die `onWheel` nicht kennen.
@@ -444,8 +467,11 @@ impl WasmChart {
             scale,
             timestamp_ms,
         };
-        self.event_handler
-            .handle_touch_event(event, &mut self.state);
+        self.event_handler.handle_touch_event_with_panes(
+            event,
+            &mut self.state,
+            &self.indicator_panes,
+        );
     }
 
     /// Trägheit fortschreiben — je Frame mit `performance.now()` aufrufen.

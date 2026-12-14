@@ -17,8 +17,8 @@ canvas is. The indicator math comes from
   draw on the price chart, oscillators in their own pane.
 - **Tools:** trend lines, horizontal and vertical lines, rectangles, ellipses, Fibonacci
   retracements and text labels, with hit testing, selection, snapping and undo/redo.
-- **Interaction:** wheel, trackpad and pinch told apart, kinetic glide, a time scrollbar,
-  crosshair, log and linear price scale, light and dark theme.
+- **Interaction:** wheel, trackpad and pinch told apart, scaling on the price and time axes,
+  kinetic glide, a time scrollbar, crosshair, log and linear price scale, light and dark theme.
 - **Scenes:** kestrel-chartkit's `viz::scene` model (zones, pivots, profiles) rendered onto the
   canvas.
 

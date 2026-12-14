@@ -86,7 +86,8 @@ reachable as `chart.raw`.
   Unix seconds.
 - **Interaction** — wheel, trackpad and pinch are told apart and handled differently
   (continuous zoom, two-axis panning, gestures held together across momentum, kinetic
-  glide after release); a slim time scrollbar with a draggable handle and a cursor that
+  glide after release); swipe, pinch or drag on the price axis scales the height, on the
+  time axis the width; a slim time scrollbar with a draggable handle and a cursor that
   shows a grab hand over it; crosshair, log/linear price scale, themes
 - **Scenes** — `kestrel-chartkit`'s `viz::scene` model rendered onto canvas: zones,
   pivots, profiles, with z-order and opacity

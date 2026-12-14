@@ -20,10 +20,17 @@ order: 1
   autoResize = true,   // ResizeObserver
   autoInput = true,    // mouse, touch, keyboard
   autoRender = true,   // draw loop, only when dirty
+  wheel = 'chart',     // 'chart' | 'page': who owns the wheel over the plot
 }) → Promise<Chart>`}
 >
   Loads the WebAssembly module, sizes the canvas with `devicePixelRatio`, wires input and starts
   the render loop.
+
+  `wheel` decides what happens to wheel and trackpad events over the plot. `'chart'` (default)
+  consumes every one of them: the page does not scroll over the chart. `'page'` is for charts
+  embedded in a scrolling page: only ⌘/Ctrl, pinch and sideways swipes go to the chart, a
+  vertical swipe scrolls the page. Over the price and time axes the chart consumes the wheel in
+  both modes. See [Mouse and trackpad](../../guides/interaction/).
 </ApiEntry>
 
 ## Groups
@@ -57,7 +64,8 @@ resetPriceScale()  resetTimeScale()  timeToX(time)  xToTime(x)`}
 
   While `priceLocked()` is `false`, the price range follows the candles in view on every frame:
   zooming, panning and the scrollbar rescale it. Dragging the chart vertically or scaling the
-  price axis locks it; a double click or `resetPriceScale()` unlocks it again. Overlay
+  price axis (drag, swipe or pinch over it) locks it; a double click on the price axis or
+  `resetPriceScale()` unlocks it again. Overlay
   indicators (Bollinger, Keltner, Supertrend, Donchian) count towards that range, so their
   bands are not clipped.
 

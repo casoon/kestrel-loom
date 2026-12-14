@@ -437,6 +437,27 @@ impl ChartState {
         self.fit_to_data();
     }
 
+    /// Skaliert die Preisachse um die Mitte (`factor > 1` streckt den Bereich) und
+    /// sperrt die Auto-Skalierung — sonst zöge sie den Bereich im nächsten Frame zurück.
+    pub fn scale_price(&mut self, factor: f64) {
+        self.viewport.scale_price_around_center(factor);
+        self.viewport.price_locked = true;
+        self.mark_dirty();
+    }
+
+    /// Schaltet die Auto-Skalierung wieder ein und passt den Preis an den Ausschnitt an.
+    pub fn reset_price_scale(&mut self) {
+        self.viewport.price_locked = false;
+        self.fit_price_to_visible();
+        self.mark_dirty();
+    }
+
+    /// Zoomt die Zeit um den rechten Rand des Bildes.
+    pub fn zoom_time_right_edge(&mut self, factor: f64) {
+        self.viewport.zoom_right_edge(factor);
+        self.mark_dirty();
+    }
+
     /// Zoom the viewport
     pub fn zoom(&mut self, factor: f64, center_x: Option<u32>) {
         self.viewport.zoom(factor, center_x);
