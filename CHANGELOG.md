@@ -12,10 +12,13 @@ This file was started after 0.1.0; the entries for 0.2.0 are drawn from the git 
 ### Added
 
 - **Crosshair:** boxes with the price on the price axis (on the scale of the indicator pane when the pointer is over one) and with date and time under the time axis, in the chart's timezone.
+- **Indicators:** an indicator can be added several times (EMA 20 and EMA 50): `indicators.add(name, params?, { id }?)` returns the id of the new instance, `pane-{name}` for the first and `pane-{name}-2`, `-3`, … for further ones; `remove`, `height` and `lines()` work per id, and every overlay instance gets its own color slot.
+- **Indicators:** `indicators.valuesAt(time?)` returns the values of every instance on the bar under the crosshair, the last bar or the bar nearest to `time`, in the colors they are drawn in.
 - **Indicators:** `indicators.catalog()` lists every indicator with its kestrel-chartkit family, description, placement (`overlay` or `pane`) and numeric parameters with default and range.
 - **Indicators:** `indicators.lines()` lists every line of each indicator with the color it is drawn in under the current theme and, new, its display `kind` (`line`, `histogram`, `dots` or `pivots`).
 - **Indicators:** display kinds per output line, kept as a table in the core because kestrel-chartkit has no render hints: histogram outputs (MACD, PPO, KST, TRIX, WaveTrend, Klinger) are drawn as bars from zero, colored by sign and lighter while they shrink; Parabolic SAR is drawn as dots; unknown lines stay lines.
 - **Indicators:** dashed reference lines in the pane: the thresholds kestrel-chartkit marks in its parameter specification (RSI overbought and oversold, Williams %R, CCI, MFI and others) at the values of the instance's current parameters, and a zero line for oscillators that swing around a center (MACD).
+- **JavaScript:** `onCrosshair(cb)` reports the bar under the crosshair with its candle and indicator values whenever the bar changes or the crosshair leaves the chart.
 - **Pages:** the project site is available in English and German: start page and demo at `/de/` and `/de/demo/`, with a language switch in the header and `hreflang` links; the documentation stays English.
 - **Pages:** the demo is a small workspace: timeframes, chart types, drawing tools, presets, the indicator library grouped by family with search and parameter fields, view switches and a legend with the values under the crosshair.
 - **Pages:** project site with a live demo and the documentation.
@@ -26,11 +29,13 @@ This file was started after 0.1.0; the entries for 0.2.0 are drawn from the git 
 ### Changed
 
 - **Dependencies:** kestrel-chartkit is pinned to v0.53.0 (from v0.35.0); the indicator list offers only indicators that are fed by bars.
+- **Indicators:** `indicators.add` returns the instance id for overlays too (it used to return `''`), and adding the same indicator again creates a second instance instead of replacing the first; pass `{ id }` to replace.
 - **Indicators:** the line palette has eight colors per theme instead of four, and the n-th overlay starts at color n, so EMA and SMA no longer share their first color; pane indicators keep their colors.
 - **Indicators:** Supertrend draws only the active side in the bullish or bearish color of the chart options, and the path breaks at a trend flip instead of drawing a vertical connector.
 - **Indicators:** ZigZag is drawn as straight segments between its pivots, placed on the pivot bar, instead of a step line that carries the last pivot forward.
 - **JavaScript:** the render loop requests frames only after input, an API call or while a glide is running; an untouched chart does no work between frames.
 - **Pages:** the project site uses the current shared theme (0.27.0).
+- **Pages:** the demo adds an indicator once per click, its Trend preset is EMA 20, EMA 50, Supertrend and MACD, and the legend shows the values of every instance under the crosshair, taken from `indicators.valuesAt()` and `onCrosshair`.
 - **Price scale:** auto-scaling includes overlay indicators (Bollinger, Keltner, Supertrend, Donchian), so their bands are no longer clipped.
 - **Price scale:** the price range follows the bars in view while zooming, panning or scrolling, as long as the price axis is not locked; dragging the chart vertically or scaling the price axis locks it, a double click or `view.resetPriceScale()` releases it.
 - **Rendering:** the canvas renderer sets fill, stroke and font only when they change, which shortens each frame.

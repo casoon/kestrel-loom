@@ -566,6 +566,28 @@ impl ChartState {
         self.interaction = InteractionState::Idle;
     }
 
+    /// Die Bar für Werteanzeigen (Legende, Indikatorwerte): bei `Some(time)` die Bar, die
+    /// `time` am nächsten liegt; sonst die Bar unter dem Fadenkreuz, und ohne Fadenkreuz
+    /// auf dem Chart die letzte. Der Wahrheitswert sagt, ob das Fadenkreuz sie bestimmt hat.
+    pub fn bar_for_values(&self, time: Option<Seconds>) -> Option<(&Candle, bool)> {
+        if let Some(time) = time {
+            let at = self.candles.partition_point(|c| c.time < time);
+            let before = at.checked_sub(1).and_then(|i| self.candles.get(i));
+            let nearest = match (before, self.candles.get(at)) {
+                (Some(b), Some(a)) if time.0 - b.time.0 < a.time.0 - time.0 => Some(b),
+                (_, Some(a)) => Some(a),
+                (b, None) => b,
+            };
+            return nearest.map(|c| (c, false));
+        }
+        if self.crosshair.visible {
+            if let Some(c) = self.candle_at_x(self.crosshair.x) {
+                return Some((c, true));
+            }
+        }
+        self.candles.last().map(|c| (c, false))
+    }
+
     /// Get OHLCV data for display
     pub fn get_ohlcv_at_crosshair(&self) -> Option<(f64, f64, f64, f64, f64)> {
         if !self.crosshair.visible {
@@ -634,6 +656,36 @@ mod tests {
         let time = state.viewport.time_range();
         assert!(time.start <= 1000);
         assert!(time.end >= 1300);
+    }
+
+    #[test]
+    fn values_bar_follows_time_then_crosshair_then_last() {
+        let mut state = ChartState::new(800, 600, Timeframe::M5);
+        state.set_candles(
+            (0..20)
+                .map(|i| Candle::new(Seconds::new(1000 + i * 300), 1.0, 2.0, 0.5, 1.5, 1.0))
+                .collect(),
+        );
+        let time_of = |s: &ChartState, t| s.bar_for_values(t).map(|(c, x)| (c.time.0, x));
+        assert_eq!(
+            time_of(&state, Some(Seconds::new(1310))),
+            Some((1300, false))
+        );
+        assert_eq!(time_of(&state, Some(Seconds::new(1))), Some((1000, false)));
+        assert_eq!(
+            time_of(&state, Some(Seconds::new(i64::MAX / 2))),
+            Some((6700, false))
+        );
+        assert_eq!(
+            time_of(&state, None),
+            Some((6700, false)),
+            "ohne Fadenkreuz: letzte Bar"
+        );
+        let x = state.viewport.time_to_x(Seconds::new(1300));
+        state.update_crosshair(x, 100.0);
+        let (bar, by_crosshair) = state.bar_for_values(None).unwrap();
+        assert!(by_crosshair);
+        assert_eq!(bar.time.0, 1300);
     }
 
     #[test]

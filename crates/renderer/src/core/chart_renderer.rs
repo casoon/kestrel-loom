@@ -63,6 +63,37 @@ impl IndicatorPane {
             .collect()
     }
 
+    /// Die Werte der Linien an der Bar mit dem Zeitstempel `time`, mit Beschriftung, Darstellungsart
+    /// und Farbe wie beim Zeichnen — dieselben Reihen, dieselben Farben. Eine Linie ohne Punkt an
+    /// dieser Bar (Supertrend auf der inaktiven Seite, ZigZag zwischen Eckpunkten, Einlaufphase)
+    /// hat `None`.
+    pub fn values_at(
+        &self,
+        state: &ChartState,
+        panes: &[IndicatorPane],
+        time: Seconds,
+    ) -> Vec<LineValue> {
+        let slot = color_slot(panes, self);
+        self.series
+            .lines()
+            .enumerate()
+            .map(|(index, line)| {
+                let value = line
+                    .points
+                    .binary_search_by_key(&time, |(t, _)| *t)
+                    .ok()
+                    .map(|at| line.points[at].1)
+                    .filter(|v| v.is_finite());
+                LineValue {
+                    label: line.label,
+                    kind: line.kind,
+                    color: paint_for(state, slot + index, line),
+                    value,
+                }
+            })
+            .collect()
+    }
+
     /// Legt ein Pane für einen Indikator aus dem Chartkit-Katalog an.
     pub fn new(
         pane_id: impl Into<String>,
@@ -79,6 +110,29 @@ impl IndicatorPane {
             series: IndicatorSeries::new(indicator_id, params)?,
         })
     }
+}
+
+/// Der Wert einer Indikatorlinie an einer Bar, samt der Farbe, in der sie gezeichnet wird.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LineValue {
+    pub label: &'static str,
+    pub kind: LineKind,
+    pub color: Color,
+    pub value: Option<f64>,
+}
+
+/// Die nächste freie Instanz-ID für `name`: `pane-{name}` für die erste, danach
+/// `pane-{name}-2`, `pane-{name}-3`, …
+pub fn next_pane_id(panes: &[IndicatorPane], name: &str) -> String {
+    let base = format!("pane-{}", name.trim());
+    let taken = |id: &str| panes.iter().any(|p| p.pane_id == id);
+    if !taken(&base) {
+        return base;
+    }
+    (2..)
+        .map(|n| format!("{base}-{n}"))
+        .find(|id| !taken(id))
+        .expect("unendliche Folge")
 }
 
 /// Schreibt die Indikatorwerte aller Panes fort.
@@ -1610,6 +1664,43 @@ mod tests {
 
     fn pane(id: &str, indicator: &str) -> IndicatorPane {
         IndicatorPane::new(id, indicator, HashMap::new(), 0.2).unwrap()
+    }
+
+    #[test]
+    fn instances_of_one_indicator_get_numbered_ids_and_own_colours() {
+        let mut panes = vec![];
+        for expected in ["pane-ema", "pane-ema-2", "pane-ema-3"] {
+            let id = next_pane_id(&panes, "ema");
+            assert_eq!(id, expected);
+            panes.push(pane(&id, "ema"));
+        }
+        // Eine frei gewordene Nummer wird wieder vergeben.
+        panes.remove(1);
+        assert_eq!(next_pane_id(&panes, "ema"), "pane-ema-2");
+        assert_eq!(color_slot(&panes, &panes[0]), 0);
+        assert_eq!(color_slot(&panes, &panes[1]), 1);
+    }
+
+    #[test]
+    fn values_at_reports_the_drawn_series_and_colours() {
+        let state = ChartState::new(800, 400, Timeframe::M5);
+        let candles: Vec<Candle> = (0..40)
+            .map(|i| {
+                let c = 100.0 + i as f64;
+                Candle::new(Seconds(1_000 + i * 300), c, c + 1.0, c - 1.0, c, 10.0)
+            })
+            .collect();
+        let mut p = vec![pane("a", "ema"), pane("b", "ema")];
+        update_indicator_panes(&mut p, &candles);
+        let last = candles.last().unwrap().time;
+        let va = p[0].values_at(&state, &p, last);
+        let vb = p[1].values_at(&state, &p, last);
+        let drawn = p[0].series.values().last().unwrap().1;
+        assert_eq!(va[0].value, Some(drawn));
+        assert_ne!(va[0].color, vb[0].color, "jede Instanz eine eigene Farbe");
+        assert_eq!(va[0].color, p[0].line_colors(&state, &p)[0].2);
+        // Einlaufphase: vor dem ersten Wert gibt es keinen.
+        assert_eq!(p[0].values_at(&state, &p, Seconds(1_000))[0].value, None);
     }
 
     #[test]

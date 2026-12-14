@@ -126,9 +126,11 @@ const palette = () => {
 
 // --- Presets -------------------------------------------------------------------------
 
-// The chart keeps one instance per indicator name, so a preset names each indicator once.
+// An indicator may appear several times: every instance gets its own id and colour.
 const PRESETS = {
-  trend: { indicators: [['ema', { period: 20 }], ['sma', { period: 50 }], ['supertrend'], ['macd']] },
+  trend: {
+    indicators: [['ema', { period: 20 }], ['ema', { period: 50 }], ['supertrend'], ['macd']],
+  },
   momentum: { indicators: [['rsi'], ['stochastic']] },
   volatility: { indicators: [['bollinger'], ['keltner'], ['atr']] },
   structure: { indicators: [['donchian'], ['extended_volume_profile']], artifacts: true },
@@ -180,38 +182,38 @@ try {
   };
 
   const legend = $('demo-legend');
-  let legendKey = '';
+  // The last chart.onCrosshair event, or null while the pointer is off the chart.
+  let hover = null;
+  const esc = (text) => String(text).replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
   const updateLegend = () => {
-    let cross = null;
-    try {
-      const raw = chart.view.crosshair();
-      cross = raw ? (typeof raw === 'string' ? JSON.parse(raw) : raw) : null;
-    } catch {
-      cross = null;
-    }
-    const bar = cross?.ohlcv
-      ? { time: cross.time, o: cross.ohlcv.open, h: cross.ohlcv.high, l: cross.ohlcv.low, c: cross.ohlcv.close, v: cross.ohlcv.volume }
-      : bars.at(-1);
-    if (!bar) return;
-    const key = `${bar.time}|${activeKey}`;
-    if (key === legendKey) return;
-    legendKey = key;
-    const dir = bar.c >= bar.o ? 'up' : 'down';
-    // One entry per indicator: its name, then a swatch per line (the label on hover).
-    const lines = activeLines
-      .map(
-        (ind) =>
-          `<span class="line">${ind.lines.map((l) => `<i style="background:${l.color}" title="${l.label}"></i>`).join('')}${ind.indicatorId}</span>`,
-      )
+    const last = bars.at(-1);
+    if (!last) return;
+    // The chart supplies bar and indicator values; off the chart they are those of the last bar.
+    const bar = hover?.bar ?? { open: last.o, high: last.h, low: last.l, close: last.c, volume: last.v };
+    const time = hover?.time ?? last.time;
+    const values = hover?.indicators ?? chart.indicators.valuesAt();
+    const dir = bar.close >= bar.open ? 'up' : 'down';
+    // One entry per instance: its name with parameters, then each line's value in the line's colour.
+    const lines = values
+      .map((ind) => {
+        const params = Object.values(active.get(ind.id)?.params ?? ind.params).join(', ');
+        const cells = ind.values
+          .slice(0, 4)
+          .map(
+            (v) =>
+              `<i style="background:${v.color}" title="${esc(v.label)}"></i><span style="color:${v.color};margin-right:8px">${fmt(v.value)}</span>`,
+          )
+          .join('');
+        return `<span class="line">${esc(ind.indicatorId)}${params ? `(${esc(params)})` : ''} ${cells}</span>`;
+      })
       .join(' · ');
     legend.innerHTML =
-      `<span class="ohlc">${timeText(bar.time)} · O <b>${fmt(bar.o)}</b> H <b>${fmt(bar.h)}</b> ` +
-      `L <b>${fmt(bar.l)}</b> C <b class="change ${dir}">${fmt(bar.c)}</b> V <b>${Math.round(bar.v ?? 0)}</b></span>` +
+      `<span class="ohlc">${timeText(time)} · O <b>${fmt(bar.open)}</b> H <b>${fmt(bar.high)}</b> ` +
+      `L <b>${fmt(bar.low)}</b> C <b class="change ${dir}">${fmt(bar.close)}</b> V <b>${Math.round(bar.volume ?? 0)}</b></span>` +
       (lines ? `<span>${lines}</span>` : '');
   };
-  canvas.addEventListener('mousemove', updateLegend);
-  canvas.addEventListener('mouseleave', () => {
-    legendKey = '';
+  chart.onCrosshair((event) => {
+    hover = event.time === null ? null : event;
     updateLegend();
   });
 
@@ -219,31 +221,35 @@ try {
 
   const catalog = chart.indicators.catalog();
   const byName = new Map(catalog.map((e) => [e.name, e]));
-  const active = new Map(); // name -> params actually used
+  const active = new Map(); // instance id -> { name, params actually used }
   let activeLines = [];
-  let activeKey = '';
 
-  const addIndicator = (name, params = {}) => {
+  // Without `id` a new instance is added; with the id of an existing one it is replaced.
+  // Returns the instance id, or null when the chart refused.
+  const addIndicator = (name, params = {}, id) => {
     const entry = byName.get(name);
-    if (!entry) return false;
+    if (!entry) return null;
     try {
-      chart.indicators.add(name, params);
-      active.set(name, { ...Object.fromEntries(entry.params.map((p) => [p.name, p.default])), ...params });
-      return true;
+      const made = chart.indicators.add(name, params, id === undefined ? {} : { id });
+      active.set(made, {
+        name,
+        params: { ...Object.fromEntries(entry.params.map((p) => [p.name, p.default])), ...params },
+      });
+      return made;
     } catch (err) {
       status.textContent = L.rejectedAdd(name, err);
-      return false;
+      return null;
     }
   };
-  const removeIndicator = (name) => {
-    chart.indicators.remove(name);
-    active.delete(name);
+  const removeIndicator = (id) => {
+    chart.indicators.remove(id);
+    active.delete(id);
   };
 
   const renderActive = () => {
     activeLines = chart.indicators.lines();
-    activeKey = activeLines.map((l) => l.indicatorId + l.lines.map((x) => x.color).join()).join('|');
-    legendKey = '';
+    // Values of an event may predate this change (new instance, theme colours): ask again.
+    if (hover) hover = { ...hover, indicators: chart.indicators.valuesAt(hover.time) };
     updateLegend();
 
     const list = $('demo-active');
@@ -255,9 +261,9 @@ try {
       li.textContent = L.noIndicators;
       list.append(li);
     }
-    for (const [name, params] of active) {
+    for (const [id, { name, params }] of active) {
       const entry = byName.get(name);
-      const lines = activeLines.find((l) => l.indicatorId === name)?.lines ?? [];
+      const lines = activeLines.find((l) => l.id === id)?.lines ?? [];
       const li = document.createElement('li');
       li.className = 'item';
       li.title = entry.description;
@@ -280,7 +286,8 @@ try {
       remove.textContent = '×';
       remove.setAttribute('aria-label', L.remove(name));
       remove.addEventListener('click', () => {
-        removeIndicator(name);
+        removeIndicator(id);
+        status.textContent = L.removed(name);
         refresh();
       });
       head.append(label, where, remove);
@@ -301,8 +308,8 @@ try {
           input.addEventListener('change', () => {
             const value = Number(input.value);
             if (!Number.isFinite(value)) return;
-            // Changed parameters mean a new instance: the chart replaces it by name.
-            if (addIndicator(name, { ...params, [p.name]: value })) {
+            // Changed parameters mean a new instance: the chart replaces it under the same id.
+            if (addIndicator(name, { ...params, [p.name]: value }, id)) {
               status.textContent = L.param(name, p.name, value);
             }
             refresh();
@@ -315,7 +322,8 @@ try {
       list.append(li);
     }
     for (const button of all('#demo-library button[data-name]')) {
-      button.setAttribute('aria-pressed', active.has(button.dataset.name) ? 'true' : 'false');
+      const on = [...active.values()].some((i) => i.name === button.dataset.name);
+      button.setAttribute('aria-pressed', on ? 'true' : 'false');
     }
   };
   const refresh = () => renderActive();
@@ -351,12 +359,8 @@ try {
       where.textContent = entry.placement === 'overlay' ? L.overlay : entry.placement === 'pane' ? L.pane : entry.placement;
       button.append(code, where);
       button.addEventListener('click', () => {
-        if (active.has(entry.name)) {
-          removeIndicator(entry.name);
-          status.textContent = L.removed(entry.name);
-        } else if (addIndicator(entry.name)) {
-          status.textContent = `${entry.name}: ${entry.description}`;
-        }
+        // Every click adds an instance; the x in the list removes one.
+        if (addIndicator(entry.name)) status.textContent = `${entry.name}: ${entry.description}`;
         refresh();
       });
       li.append(button);
@@ -385,7 +389,7 @@ try {
   for (const button of all('[data-preset]')) {
     button.addEventListener('click', () => {
       const preset = PRESETS[button.dataset.preset];
-      for (const name of [...active.keys()]) removeIndicator(name);
+      for (const id of [...active.keys()]) removeIndicator(id);
       const added = preset.indicators.filter(([name, params]) => addIndicator(name, params)).map(([n]) => n);
       if (preset.artifacts !== undefined) setToggle('artifacts', preset.artifacts);
       status.textContent = L.preset(button.textContent.trim(), added.join(', '));
@@ -423,10 +427,10 @@ try {
       press('[data-tf]', button);
       // A new series: indicators restart on it with the same parameters.
       const keep = [...active];
-      for (const [name] of keep) removeIndicator(name);
+      for (const [id] of keep) removeIndicator(id);
       chart.tools.clear();
       loadBars();
-      for (const [name, params] of keep) addIndicator(name, params);
+      for (const [id, { name, params }] of keep) addIndicator(name, params, id);
       status.textContent = L.series(bars.length, tf);
       refresh();
     });
