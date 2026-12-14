@@ -1,0 +1,79 @@
+{
+  "schemaVersion": 1,
+  "type": "flow",
+  "title": "Von der Seite auf das Canvas",
+  "description": "Die Seite übergibt Kerzen und Eingaben an den JavaScript-Wrapper. Über die WebAssembly-Fassade erreichen sie den Rust-Kern, der Chart-Zustand, Viewport und Werkzeuge hält und seine Indikatoren aus kestrel-chartkit bezieht. Ein Render-Durchlauf erzeugt Zeichenbefehle, die die WASM-Crate auf einem Canvas-2D-Kontext ausführt.",
+  "source": "README.md (Layout), crates/renderer, crates/wasm, js/kestrel-loom.js",
+  "width": 1220,
+  "height": 240,
+  "flow": {
+    "nodes": [
+      {
+        "id": "page",
+        "label": "Die Seite",
+        "sublabel": "Kerzen, Maus, Touch",
+        "kind": "io"
+      },
+      {
+        "id": "js",
+        "label": "kestrel-loom.js",
+        "sublabel": "Wrapper zum Einbetten"
+      },
+      {
+        "id": "core",
+        "label": "kestrel-loom",
+        "sublabel": "Rust-Kern, keine Browser-API"
+      },
+      {
+        "id": "chartkit",
+        "label": "kestrel-chartkit",
+        "sublabel": "Indikatoren",
+        "kind": "external"
+      },
+      {
+        "id": "wasm",
+        "label": "kestrel-loom-wasm",
+        "sublabel": "Ausführung auf Canvas 2D"
+      },
+      {
+        "id": "canvas",
+        "label": "<canvas>",
+        "sublabel": "der Chart",
+        "kind": "io"
+      }
+    ],
+    "edges": [
+      {
+        "from": "page",
+        "to": "js"
+      },
+      {
+        "from": "js",
+        "to": "core",
+        "label": "WASM-Fassade"
+      },
+      {
+        "from": "chartkit",
+        "to": "core",
+        "label": "on_bar"
+      },
+      {
+        "from": "core",
+        "to": "wasm",
+        "label": "RenderCommands"
+      },
+      {
+        "from": "wasm",
+        "to": "canvas"
+      }
+    ],
+    "mainPath": [
+      "page",
+      "js",
+      "core",
+      "wasm",
+      "canvas"
+    ],
+    "orientation": "landscape"
+  }
+}

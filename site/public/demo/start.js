@@ -2,6 +2,64 @@
 // next to this file by scripts/demo-assets.mjs, from js/ and pkg/ of the repository.
 import { createChart } from './lib/js/kestrel-loom.js';
 
+// Language of the page: the site serves English at /demo/ and German at /de/demo/.
+const de = document.documentElement.lang === 'de';
+const L = de
+  ? {
+      noIndicators: 'Noch keine Indikatoren. Ein Preset oder einen Indikator aus der Bibliothek wählen.',
+      overlay: 'Overlay',
+      pane: 'Pane',
+      remove: (n) => `${n} entfernen`,
+      rejectedAdd: (n, e) => `indicators.add("${n}") wurde abgelehnt: ${e}`,
+      param: (n, p, v) => `${n}: ${p} = ${v}.`,
+      removed: (n) => `${n} entfernt.`,
+      preset: (n, list) => `Preset ${n}: ${list}.`,
+      series: (n, tf) => `${n} synthetische ${tf}-Bars.`,
+      chartType: (n) => `Charttyp: ${n}.`,
+      rejectedStyle: (s, e) => `style.set("${s}") wurde abgelehnt: ${e}`,
+      drawn: (t, p) => `Gezeichnet: ${t} bei ${p}.`,
+      cleared: 'Zeichnungen entfernt.',
+      labelPrompt: 'Text des Labels',
+      labelDefault: 'Notiz',
+      running: (b, c, f) => `Läuft: ${b} Bars, ${c} Indikatoren in ${f} Familien aus kestrel-chartkit.`,
+      failed: (e) => `Der Chart konnte nicht starten: ${e}`,
+      hints: {
+        trend: ['Anfang der Trendlinie anklicken.', 'Ende anklicken.'],
+        fib: ['Anfang der Bewegung anklicken.', 'Ende anklicken.'],
+        rect: ['Eine Ecke anklicken.', 'Gegenüberliegende Ecke anklicken.'],
+        hline: ['Preis für die Linie anklicken.'],
+        vline: ['Bar für die Linie anklicken.'],
+        text: ['Stelle für das Label anklicken.'],
+      },
+    }
+  : {
+      noIndicators: 'No indicators yet. Pick a preset or one from the library.',
+      overlay: 'overlay',
+      pane: 'pane',
+      remove: (n) => `Remove ${n}`,
+      rejectedAdd: (n, e) => `indicators.add("${n}") was rejected: ${e}`,
+      param: (n, p, v) => `${n}: ${p} = ${v}.`,
+      removed: (n) => `Removed ${n}.`,
+      preset: (n, list) => `Preset ${n}: ${list}.`,
+      series: (n, tf) => `${n} synthetic ${tf} bars.`,
+      chartType: (n) => `Chart type: ${n}.`,
+      rejectedStyle: (s, e) => `style.set("${s}") was rejected: ${e}`,
+      drawn: (t, p) => `Drawn: ${t} at ${p}.`,
+      cleared: 'Drawings removed.',
+      labelPrompt: 'Label text',
+      labelDefault: 'Note',
+      running: (b, c, f) => `Running: ${b} bars, ${c} indicators in ${f} families from kestrel-chartkit.`,
+      failed: (e) => `The chart could not start: ${e}`,
+      hints: {
+        trend: ['Click the start of the trend line.', 'Click its end.'],
+        fib: ['Click the start of the swing.', 'Click its end.'],
+        rect: ['Click one corner.', 'Click the opposite corner.'],
+        hline: ['Click the price for the line.'],
+        vline: ['Click the bar for the line.'],
+        text: ['Click where the label goes.'],
+      },
+    };
+
 const $ = (id) => document.getElementById(id);
 const all = (selector) => [...document.querySelectorAll(selector)];
 const status = $('demo-status');
@@ -76,14 +134,7 @@ const PRESETS = {
   structure: { indicators: [['donchian'], ['extended_volume_profile']], artifacts: true },
 };
 
-const TOOL_HINTS = {
-  trend: ['Click the start of the trend line.', 'Click its end.'],
-  fib: ['Click the start of the swing.', 'Click its end.'],
-  rect: ['Click one corner.', 'Click the opposite corner.'],
-  hline: ['Click the price for the line.'],
-  vline: ['Click the bar for the line.'],
-  text: ['Click where the label goes.'],
-};
+const TOOL_HINTS = L.hints;
 
 const fmt = (v, digits = 2) => (Number.isFinite(v) ? v.toFixed(digits) : '—');
 const timeText = (t) =>
@@ -180,7 +231,7 @@ try {
       active.set(name, { ...Object.fromEntries(entry.params.map((p) => [p.name, p.default])), ...params });
       return true;
     } catch (err) {
-      status.textContent = `indicators.add("${name}") was rejected: ${err}`;
+      status.textContent = L.rejectedAdd(name, err);
       return false;
     }
   };
@@ -201,7 +252,7 @@ try {
     if (active.size === 0) {
       const li = document.createElement('li');
       li.className = 'empty';
-      li.textContent = 'No indicators yet. Pick a preset or one from the library.';
+      li.textContent = L.noIndicators;
       list.append(li);
     }
     for (const [name, params] of active) {
@@ -223,11 +274,11 @@ try {
       label.textContent = name;
       const where = document.createElement('span');
       where.className = 'count';
-      where.textContent = entry.placement === 'overlay' ? 'overlay' : 'pane';
+      where.textContent = entry.placement === 'overlay' ? L.overlay : L.pane;
       const remove = document.createElement('button');
       remove.type = 'button';
       remove.textContent = '×';
-      remove.setAttribute('aria-label', `Remove ${name}`);
+      remove.setAttribute('aria-label', L.remove(name));
       remove.addEventListener('click', () => {
         removeIndicator(name);
         refresh();
@@ -252,7 +303,7 @@ try {
             if (!Number.isFinite(value)) return;
             // Changed parameters mean a new instance: the chart replaces it by name.
             if (addIndicator(name, { ...params, [p.name]: value })) {
-              status.textContent = `${name}: ${p.name} = ${value}.`;
+              status.textContent = L.param(name, p.name, value);
             }
             refresh();
           });
@@ -297,12 +348,12 @@ try {
       code.textContent = entry.name;
       const where = document.createElement('span');
       where.className = 'where';
-      where.textContent = entry.placement;
+      where.textContent = entry.placement === 'overlay' ? L.overlay : entry.placement === 'pane' ? L.pane : entry.placement;
       button.append(code, where);
       button.addEventListener('click', () => {
         if (active.has(entry.name)) {
           removeIndicator(entry.name);
-          status.textContent = `Removed ${entry.name}.`;
+          status.textContent = L.removed(entry.name);
         } else if (addIndicator(entry.name)) {
           status.textContent = `${entry.name}: ${entry.description}`;
         }
@@ -337,7 +388,7 @@ try {
       for (const name of [...active.keys()]) removeIndicator(name);
       const added = preset.indicators.filter(([name, params]) => addIndicator(name, params)).map(([n]) => n);
       if (preset.artifacts !== undefined) setToggle('artifacts', preset.artifacts);
-      status.textContent = `Preset ${button.textContent.trim()}: ${added.join(', ')}.`;
+      status.textContent = L.preset(button.textContent.trim(), added.join(', '));
       refresh();
     });
   }
@@ -376,7 +427,7 @@ try {
       chart.tools.clear();
       loadBars();
       for (const [name, params] of keep) addIndicator(name, params);
-      status.textContent = `${bars.length} synthetic ${tf} bars.`;
+      status.textContent = L.series(bars.length, tf);
       refresh();
     });
   }
@@ -385,9 +436,9 @@ try {
       try {
         chart.style.set(button.dataset.style);
         press('[data-style]', button);
-        status.textContent = `Chart type: ${button.textContent.trim()}.`;
+        status.textContent = L.chartType(button.textContent.trim());
       } catch (err) {
-        status.textContent = `style.set("${button.dataset.style}") was rejected: ${err}`;
+        status.textContent = L.rejectedStyle(button.dataset.style, err);
       }
     });
   }
@@ -451,10 +502,10 @@ try {
       if (tool === 'hline') chart.tools.horizontalLine(id, point.price);
       if (tool === 'vline') chart.tools.verticalLine(id, point.time);
       if (tool === 'text') {
-        const text = window.prompt('Label text', 'Note');
+        const text = window.prompt(L.labelPrompt, L.labelDefault);
         if (text) chart.tools.textLabel(id, point, text);
       }
-      status.textContent = `Drawn: ${tool} at ${fmt(point.price)}.`;
+      status.textContent = L.drawn(tool, fmt(point.price));
       setTool('cursor');
     },
     true,
@@ -467,7 +518,7 @@ try {
   $('demo-redo').addEventListener('click', () => chart.tools.redo());
   $('demo-clear-tools').addEventListener('click', () => {
     chart.tools.clear();
-    status.textContent = 'Drawings removed.';
+    status.textContent = L.cleared;
   });
   $('demo-fit').addEventListener('click', () => {
     chart.view.fit();
@@ -483,8 +534,8 @@ try {
 
   for (const el of all('#demo-workspace button, #demo-workspace input')) el.disabled = false;
   workspace.dataset.ready = 'true';
-  status.textContent = `Running: ${bars.length} bars, ${catalog.length} indicators in ${families.size} families from kestrel-chartkit.`;
+  status.textContent = L.running(bars.length, catalog.length, families.size);
 } catch (err) {
-  status.textContent = `The chart could not start: ${err}`;
+  status.textContent = L.failed(err);
   console.error(err);
 }

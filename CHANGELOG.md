@@ -13,6 +13,7 @@ This file was started after 0.1.0; the entries for 0.2.0 are drawn from the git 
 
 - **Indicators:** `indicators.catalog()` lists every indicator with its kestrel-chartkit family, description, placement (`overlay` or `pane`) and numeric parameters with default and range.
 - **Indicators:** `indicators.lines()` lists every line of each indicator with the color it is drawn in under the current theme.
+- **Pages:** the project site is available in English and German: start page and demo at `/de/` and `/de/demo/`, with a language switch in the header and `hreflang` links; the documentation stays English.
 - **Pages:** the demo is a small workspace: timeframes, chart types, drawing tools, presets, the indicator library grouped by family with search and parameter fields, view switches and a legend with the values under the crosshair.
 - **Pages:** project site with a live demo and the documentation.
 - **Pages:** the footer links the matching CASOON service page.
