@@ -1,0 +1,37 @@
+project:
+  name: kestrel-loom
+  framework: web
+  version: 2
+
+application:
+  start: ./build-wasm.sh && python3 -m http.server 8477
+  url: http://localhost:8477/demo/
+  platform: [web]
+
+drivers:
+  primary: playwright
+  regression: playwright
+  frontend: playwright
+
+testing:
+  environment: development
+  data: fixtures/
+  reset_before_run: false
+  allow_production_data: false
+
+review:
+  language: en
+  themes: [dark, light]
+  window_sizes: [[1024, 768], [1440, 900], [1920, 1080]]
+
+video:
+  enabled: false
+  renderer: hyperframes
+  resolution: [2560, 1440]
+  narration: false
+  captions: true
+
+publishing:
+  youtube: false
+  github_issues: false
+  require_approval: true

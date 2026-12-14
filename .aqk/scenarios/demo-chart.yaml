@@ -1,0 +1,69 @@
+id: demo-chart
+title: Demo chart loads, takes indicators and stays idle
+objective: The demo page loads the WASM chart without errors, adds an overlay and an oscillator, zooms and fits again, and does no rendering work while nobody touches it.
+category: navigation
+steps:
+  - action: emulate
+    value:
+      viewport: desktop
+    caption: Desktop viewport before the page loads.
+  - action: navigate
+    value: /demo/
+    expect:
+      type: visible
+      target:
+        selector: "#chart"
+    caption: Open the demo.
+  - action: wait
+    value: 1000
+    expect:
+      type: text_contains
+      target:
+        selector: "#count"
+      value: Kerzen
+    caption: The synthetic bars are loaded.
+  - action: select
+    target:
+      selector: "#indicator"
+    value: bollinger
+    caption: Add Bollinger Bands as an overlay on the price chart.
+  - action: select
+    target:
+      selector: "#indicator"
+    value: rsi
+    caption: Add RSI in its own pane.
+  - action: screenshot
+    value: indicators.png
+  - action: double_click
+    target:
+      selector: "#chart"
+    caption: A double click resets the view.
+  - action: click
+    target:
+      selector: "#theme"
+    caption: Switch to the light theme.
+  - action: screenshot
+    value: light-theme.png
+  - action: idle_wait
+    value:
+      duration_ms: 3000
+    caption: Leave the chart alone.
+assertions:
+  - id: no_console_errors
+    type: no_console_errors
+    description: No console errors or uncaught exceptions while loading WASM and drawing.
+  - id: chart_idle
+    type: idle_budget
+    description: The render loop draws only when something changed, so an untouched chart does no continuous work.
+  - id: chart_rendering
+    type: rendering_budget
+    description: No long animation frames while indicators are added and the view is reset.
+  - id: demo_a11y
+    type: a11y_no_violations
+    description: The demo controls pass axe-core (WCAG 2.0-2.2 A/AA).
+  - id: chart_visual
+    type: visual_baseline
+    target:
+      selector: "#chart"
+    description: The chart canvas matches the approved baseline.
+review: [visual_consistency, performance, accessibility]
