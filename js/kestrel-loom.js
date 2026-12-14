@@ -91,11 +91,35 @@ export async function createChart(canvas, options = {}) {
   if (palette) chart.setPalette(JSON.stringify(palette));
 
   const teardown = [];
+
+  // Fadenkreuz-Beobachter: gemeldet wird, wenn sich die Bar unter dem Fadenkreuz ändert
+  // oder es den Chart verlässt — nicht bei jedem Pixel.
+  const crosshairListeners = new Set();
+  let crosshairBar; // `undefined` = noch nichts gemeldet, `null` = nicht auf einer Bar
+  const valuesAt = (time) => {
+    const r = parse(chart.getValuesAt(time === undefined ? undefined : t(time)), null);
+    return r ?? { time: null, crosshair: false, bar: null, indicators: [] };
+  };
+  function notifyCrosshair() {
+    if (crosshairListeners.size === 0) return;
+    const at = chart.getCrosshairBarTime();
+    const bar = at === undefined ? null : Number(at);
+    if (bar === crosshairBar) return;
+    crosshairBar = bar;
+    const r = valuesAt();
+    const event = {
+      time: r.crosshair ? r.time : null,
+      bar: r.crosshair ? r.bar : null,
+      indicators: r.indicators,
+    };
+    for (const cb of [...crosshairListeners]) cb(event);
+  }
   // Jede Eingabe kann den Zustand ändern: danach einen Frame anfordern. `wake` ist
   // erst weiter unten definiert, wird aber erst beim Ereignis gerufen.
   const on = (target, type, handler, opts) => {
     const wrapped = (e) => {
       handler(e);
+      notifyCrosshair();
       wake();
     };
     target.addEventListener(type, wrapped, opts);
@@ -339,16 +363,31 @@ export async function createChart(canvas, options = {}) {
       catalog: () => parse(WasmChart.indicatorCatalog(), []),
       /** Eigenes Pane (`true`) oder Overlay auf dem Preis (`false`)? */
       hasOwnPane: (name) => WasmChart.indicatorHasOwnPane(name),
-      /** Gibt die Pane-ID zurück; ein Overlay auf dem Preis liefert `''`. */
-      add: (name, params = {}) => chart.addIndicatorPane(name, JSON.stringify(params)),
-      remove: (paneId) => chart.removePane(paneId),
-      height: (paneId, fraction) => chart.setPaneHeightFraction(paneId, fraction),
+      /**
+       * Legt eine Instanz an und gibt ihre ID zurück (auch für ein Overlay). Derselbe
+       * Indikator darf mehrfach liegen: `pane-ema`, `pane-ema-2`, … Mit `{ id }` eine eigene
+       * ID; gibt es sie schon, wird diese Instanz ersetzt.
+       */
+      add: (name, params = {}, { id } = {}) =>
+        id === undefined
+          ? chart.addIndicatorPane(name, JSON.stringify(params))
+          : chart.addIndicatorInstance(name, JSON.stringify(params), id),
+      /** Entfernt eine Instanz über ihre ID. */
+      remove: (id) => chart.removePane(id),
+      height: (id, fraction) => chart.setPaneHeightFraction(id, fraction),
       layout: () => parse(chart.getPaneLayout(), []),
       /**
        * Linien aller Indikatoren mit der Farbe, in der sie gerade gezeichnet werden —
        * für eine Legende außerhalb des Charts. Nach `view.theme()` neu abfragen.
        */
       lines: () => parse(chart.getIndicatorLines(), []),
+      /**
+       * Werte aller Instanzen an einer Bar: `[{ id, indicatorId, params, values: [{ label,
+       * value, color, kind }] }]`. Ohne `time` die Bar unter dem Fadenkreuz, sonst die
+       * letzte; mit `time` (Sekunden) die nächstliegende. Gezeichnete Reihen, gezeichnete
+       * Farben; `value` ist `null`, wo die Linie an dieser Bar nichts hat.
+       */
+      valuesAt: (time) => valuesAt(time).indicators,
       /**
        * Zeichnet die Artefakte der aktiven Indikatoren mit — Zonen, Pivots,
        * Volumenprofile. Sie fallen bei der Berechnung ohnehin an.
@@ -398,9 +437,22 @@ export async function createChart(canvas, options = {}) {
       import: (json) => chart.importState(json),
     },
 
+    /**
+     * Ruft `cb({ time, bar, indicators })`, sobald die Bar unter dem Fadenkreuz wechselt
+     * oder das Fadenkreuz den Chart verlässt. `bar` ist `{ open, high, low, close, volume }`;
+     * `indicators` wie `indicators.valuesAt()`. Außerhalb des Charts sind `time` und `bar`
+     * `null`, `indicators` gelten für die letzte Bar. Gibt eine Funktion zum Abmelden zurück.
+     */
+    onCrosshair(cb) {
+      crosshairListeners.add(cb);
+      crosshairBar = undefined;
+      return () => crosshairListeners.delete(cb);
+    },
+
     /** Ereignisse abhängen, Schleife stoppen, WASM-Objekt freigeben. */
     destroy() {
       running = false;
+      crosshairListeners.clear();
       if (frame !== null) cancelAnimationFrame(frame);
       for (const off of teardown) off();
       chart.free();

@@ -221,7 +221,7 @@ fn an_overlay_has_no_pane_and_costs_no_height() {
     let mut chart = chart_with_data(60);
     assert!(WasmChart::indicator_has_own_pane("rsi"));
     assert!(!WasmChart::indicator_has_own_pane("ema"));
-    assert_eq!(chart.add_indicator_pane("ema", "{}").unwrap(), "");
+    assert_eq!(chart.add_indicator_pane("ema", "{}").unwrap(), "pane-ema");
     assert_eq!(chart.add_indicator_pane("rsi", "{}").unwrap(), "pane-rsi");
     let layout: serde_json::Value = serde_json::from_str(&chart.get_pane_layout()).unwrap();
     let ids: Vec<_> = layout
@@ -403,4 +403,144 @@ fn a_palette_is_accepted_and_bad_input_rejected() {
     assert!(chart.is_dirty());
     assert!(chart.set_palette(r##"{"bg":"keine Farbe"}"##).is_err());
     assert!(chart.set_palette(r##"{"unbekannt":"#ffffff"}"##).is_err());
+}
+
+fn layout_ids(chart: &WasmChart) -> Vec<String> {
+    let layout: serde_json::Value = serde_json::from_str(&chart.get_pane_layout()).unwrap();
+    layout
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["id"].as_str().unwrap().to_string())
+        .collect()
+}
+
+#[wasm_bindgen_test]
+fn an_indicator_can_exist_several_times() {
+    let mut chart = chart_with_data(80);
+    assert_eq!(
+        chart.add_indicator_pane("ema", "{\"period\": 20}").unwrap(),
+        "pane-ema"
+    );
+    assert_eq!(
+        chart.add_indicator_pane("ema", "{\"period\": 50}").unwrap(),
+        "pane-ema-2"
+    );
+    assert_eq!(chart.add_indicator_pane("rsi", "{}").unwrap(), "pane-rsi");
+    assert_eq!(chart.add_indicator_pane("rsi", "{}").unwrap(), "pane-rsi-2");
+    assert_eq!(layout_ids(&chart), ["main", "pane-rsi", "pane-rsi-2"]);
+
+    let list: serde_json::Value = serde_json::from_str(&chart.get_indicator_lines()).unwrap();
+    let ema_colours: Vec<_> = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|i| i["indicatorId"] == "ema")
+        .map(|i| i["lines"][0]["color"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(ema_colours.len(), 2);
+    assert_ne!(
+        ema_colours[0], ema_colours[1],
+        "jede Instanz eine eigene Farbe"
+    );
+
+    // Entfernen und Höhe wirken je ID.
+    assert!(chart.remove_pane("pane-rsi"));
+    assert_eq!(layout_ids(&chart), ["main", "pane-rsi-2"]);
+    assert!(chart.remove_pane("pane-ema-2"));
+    assert_eq!(chart.add_indicator_pane("ema", "{}").unwrap(), "pane-ema-2");
+}
+
+#[wasm_bindgen_test]
+fn an_explicit_id_is_kept_and_replaced_on_reuse() {
+    let mut chart = chart_with_data(80);
+    assert_eq!(
+        chart
+            .add_indicator_instance("rsi", "{}", "mein-rsi")
+            .unwrap(),
+        "mein-rsi"
+    );
+    assert_eq!(
+        chart
+            .add_indicator_instance("rsi", "{\"rsi_len\": 7}", "mein-rsi")
+            .unwrap(),
+        "mein-rsi"
+    );
+    assert_eq!(
+        layout_ids(&chart),
+        ["main", "mein-rsi"],
+        "ersetzt, nicht verdoppelt"
+    );
+    assert_eq!(
+        chart.add_indicator_instance("rsi", "{}", "").unwrap(),
+        "pane-rsi"
+    );
+}
+
+fn values(chart: &mut WasmChart, time: Option<i64>) -> serde_json::Value {
+    serde_json::from_str(&chart.get_values_at(time)).unwrap()
+}
+
+#[wasm_bindgen_test]
+fn values_at_returns_the_drawn_series_per_instance() {
+    let mut chart = chart_with_data(80);
+    chart.add_indicator_pane("ema", "{\"period\": 5}").unwrap();
+    chart.add_indicator_pane("ema", "{\"period\": 30}").unwrap();
+    chart.add_indicator_pane("macd", "{}").unwrap();
+    let last = 1_600_000_000i64 + 79 * 300;
+
+    // Ohne Fadenkreuz: letzte Bar.
+    let v = values(&mut chart, None);
+    assert_eq!(v["time"], last);
+    assert_eq!(v["crosshair"], false);
+    assert!(v["bar"]["close"].is_number());
+    let list = v["indicators"].as_array().unwrap();
+    assert_eq!(list.len(), 3);
+    assert_eq!(list[0]["id"], "pane-ema");
+    assert_eq!(list[1]["id"], "pane-ema-2");
+    assert_eq!(list[1]["params"]["period"], 30.0);
+    assert_ne!(list[0]["values"][0]["value"], list[1]["values"][0]["value"]);
+    assert_ne!(list[0]["values"][0]["color"], list[1]["values"][0]["color"]);
+    assert!(
+        list[2]["values"].as_array().unwrap().len() > 1,
+        "MACD mit allen Linien"
+    );
+
+    // Farben und Linien stimmen mit der Legende außerhalb des Charts überein.
+    let lines: serde_json::Value = serde_json::from_str(&chart.get_indicator_lines()).unwrap();
+    for (a, b) in list.iter().zip(lines.as_array().unwrap()) {
+        let colours = |x: &serde_json::Value, key: &str| -> Vec<String> {
+            x[key]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|l| l["color"].to_string())
+                .collect()
+        };
+        assert_eq!(colours(a, "values"), colours(b, "lines"));
+    }
+
+    // Einlaufphase: EMA 30 hat an der zweiten Bar noch keinen Wert -> null.
+    let early = values(&mut chart, Some(1_600_000_000 + 300));
+    assert!(early["indicators"][1]["values"][0]["value"].is_null());
+    // Zeit zwischen Bars: nächste Bar.
+    let near = values(&mut chart, Some(last + 100_000));
+    assert_eq!(near["time"], last);
+}
+
+#[wasm_bindgen_test]
+fn values_at_follows_the_crosshair() {
+    let mut chart = chart_with_data(80);
+    chart.add_indicator_pane("ema", "{\"period\": 5}").unwrap();
+    assert!(chart.get_crosshair_bar_time().is_none());
+    chart.on_mouse_move(300.0, 100.0);
+    let at = chart
+        .get_crosshair_bar_time()
+        .expect("Fadenkreuz auf einer Bar");
+    let v = values(&mut chart, None);
+    assert_eq!(v["crosshair"], true);
+    assert_eq!(v["time"], at);
+    chart.on_mouse_leave();
+    assert!(chart.get_crosshair_bar_time().is_none());
+    assert_eq!(values(&mut chart, None)["crosshair"], false);
 }

@@ -81,17 +81,30 @@ resetPriceScale()  resetTimeScale()  timeToX(time)  xToTime(x)`}
   kind="group"
   lang="js"
   name="indicators"
-  signature={`available()  catalog()  add(name, params?) → paneId  remove(paneId)
-height(paneId, fraction)  layout()  lines()  artifacts(on)`}
+  signature={`available()  catalog()  hasOwnPane(name)  add(name, params?, { id }?) → id  remove(id)
+height(id, fraction)  layout()  lines()  valuesAt(time?)  artifacts(on)`}
 >
   Names and default parameters come from kestrel-chartkit's catalogue. `catalog()` returns every
   available indicator as `{ name, family, description, placement, params }`, grouped in
   kestrel-chartkit's family order; `placement` is `overlay` or `pane`, and `params` lists the
   numeric parameters as `{ name, meaning, default, min, max, integer }` — enough for a picker with
-  groups, descriptions and parameter fields. Calling `add` again for the same name replaces the
-  instance with the new parameters. `lines()` lists every indicator with its lines, each as `{ label, kind, color }`: the
-  display kind (`line`, `histogram`, `dots` or `pivots`) and the colour it is drawn in under the
-  current theme, for a legend outside the chart.
+  groups, descriptions and parameter fields.
+
+  An indicator can exist several times (EMA 20 and EMA 50). Every `add` creates an instance and
+  returns its id, also for an overlay: `pane-ema` for the first, `pane-ema-2`, `pane-ema-3`, … for
+  further ones. With `{ id }` you choose the id; adding an existing id replaces that instance with
+  the new parameters and keeps its height. `remove`, `height` and the `id` fields of `lines()` and
+  `valuesAt()` refer to these ids. Each overlay instance gets its own color slot.
+
+  `lines()` lists every instance with its lines, each as `{ label, kind, color }`: the display
+  kind (`line`, `histogram`, `dots` or `pivots`) and the colour it is drawn in under the current
+  theme, for a legend outside the chart.
+
+  `valuesAt(time?)` returns `[{ id, indicatorId, params, values: [{ label, value, color, kind }] }]`
+  for one bar: the one under the crosshair, the last bar when the crosshair is off the chart, or the
+  bar nearest to `time` (Unix seconds). The values are the series that are drawn, in the colors they
+  are drawn in; `value` is `null` where a line has no point on that bar (warm-up, the inactive side
+  of Supertrend, ZigZag between pivots).
 </ApiEntry>
 
 <ApiEntry
@@ -116,6 +129,20 @@ state.export()  state.import(json)`}
 >
   A scene is kestrel-chartkit's `viz::scene::Scene`. Compare symbols are drawn as normalised
   percent performance.
+</ApiEntry>
+
+<ApiEntry
+  kind="method"
+  lang="js"
+  name="onCrosshair"
+  signature={`onCrosshair(cb) → unsubscribe
+cb({ time, bar, indicators })`}
+>
+  Calls `cb` when the bar under the crosshair changes or the crosshair leaves the chart, so a legend
+  needs no polling. `bar` is `{ open, high, low, close, volume }` and `indicators` is the result of
+  `indicators.valuesAt()` for that bar. Off the chart `time` and `bar` are `null` and `indicators`
+  holds the values of the last bar. The callback is not called for new data; use
+  `indicators.valuesAt()` for that.
 </ApiEntry>
 
 <ApiEntry kind="method" lang="js" name="destroy" signature={`destroy()`}>

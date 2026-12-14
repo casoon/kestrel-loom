@@ -14,8 +14,8 @@ use kestrel_loom::core::{
 
 use crate::canvas2d::Canvas2DRenderer;
 use kestrel_loom::core::{
-    pane_height_total, render_chart, update_indicator_panes, CompareSymbol, IndicatorPane,
-    RenderExtras,
+    next_pane_id, pane_height_total, render_chart, update_indicator_panes, CompareSymbol,
+    IndicatorPane, RenderExtras,
 };
 
 /// Main WASM Chart instance that can be controlled from JavaScript
@@ -1124,44 +1124,56 @@ impl WasmChart {
         serde_json::to_string(&self.state.selected_tools).unwrap_or_else(|_| "[]".to_string())
     }
 
-    /// Create or replace an indicator. Returns the pane ID, or an empty string
-    /// when the indicator is drawn over the price chart and has no pane of its own.
+    /// Legt eine Indikator-Instanz an und gibt ihre ID zurück — auch für ein Overlay auf dem
+    /// Preischart, das kein eigenes Pane hat (`indicatorHasOwnPane` unterscheidet).
+    ///
+    /// Jeder Aufruf ist eine neue Instanz: die erste heißt `pane-{name}`, weitere
+    /// `pane-{name}-2`, `pane-{name}-3`, …
     #[wasm_bindgen(js_name = addIndicatorPane)]
     pub fn add_indicator_pane(
         &mut self,
         indicator_id: &str,
         params_json: &str,
     ) -> Result<String, JsValue> {
+        self.add_indicator_instance(indicator_id, params_json, "")
+    }
+
+    /// Wie `addIndicatorPane`, mit eigener ID. Gibt es die ID schon, wird diese Instanz
+    /// ersetzt (Höhe bleibt); eine leere ID vergibt automatisch.
+    #[wasm_bindgen(js_name = addIndicatorInstance)]
+    pub fn add_indicator_instance(
+        &mut self,
+        indicator_id: &str,
+        params_json: &str,
+        id: &str,
+    ) -> Result<String, JsValue> {
         let params = parse_params(params_json)?;
-        let pane_id = format!("pane-{}", indicator_id.trim());
+        let id = id.trim();
 
         if let Some(pane) = self
             .indicator_panes
             .iter_mut()
-            .find(|pane| pane.indicator_id == indicator_id)
+            .find(|pane| !id.is_empty() && pane.pane_id == id)
         {
             // Geänderte Parameter heißen: neue Instanz. Ein inkrementeller Zustand
             // darf nicht mit halb alten Parametern weiterlaufen.
-            let replacement = IndicatorPane::new(
-                pane.pane_id.clone(),
-                indicator_id,
-                params,
-                pane.height_fraction,
-            )
-            .map_err(|e| JsValue::from_str(&e))?;
-            let own_pane = replacement.has_own_pane();
-            *pane = replacement;
+            *pane = IndicatorPane::new(id, indicator_id, params, pane.height_fraction)
+                .map_err(|e| JsValue::from_str(&e))?;
             self.state.mark_dirty();
-            return Ok(if own_pane { pane_id } else { String::new() });
+            return Ok(id.to_string());
         }
 
+        let pane_id = if id.is_empty() {
+            next_pane_id(&self.indicator_panes, indicator_id)
+        } else {
+            id.to_string()
+        };
         let pane = IndicatorPane::new(pane_id.clone(), indicator_id, params, 0.28)
             .map_err(|e| JsValue::from_str(&e))?;
-        let own_pane = pane.has_own_pane();
         self.indicator_panes.push(pane);
         self.normalize_indicator_panes();
         self.state.mark_dirty();
-        Ok(if own_pane { pane_id } else { String::new() })
+        Ok(pane_id)
     }
 
     /// Zeichnet die Artefakte der aktiven Indikatoren mit — Zonen, Pivots, Profile.
@@ -1215,12 +1227,19 @@ impl WasmChart {
         kestrel_loom::core::placement_for(name) == kestrel_loom::core::IndicatorPlacement::Pane
     }
 
-    /// Remove an indicator pane by pane ID.
+    /// Entfernt eine Indikator-Instanz über ihre ID. Passt keine ID, gilt der Name als
+    /// Fallback und entfernt alle Instanzen dieses Indikators.
     #[wasm_bindgen(js_name = removePane)]
     pub fn remove_pane(&mut self, pane_id: &str) -> bool {
         let before = self.indicator_panes.len();
-        self.indicator_panes
-            .retain(|pane| pane.pane_id != pane_id && pane.indicator_id != pane_id);
+        let by_id = self.indicator_panes.iter().any(|p| p.pane_id == pane_id);
+        self.indicator_panes.retain(|pane| {
+            if by_id {
+                pane.pane_id != pane_id
+            } else {
+                pane.indicator_id != pane_id
+            }
+        });
         let changed = before != self.indicator_panes.len();
         if changed {
             self.normalize_indicator_panes();
@@ -1232,11 +1251,14 @@ impl WasmChart {
     /// Set one pane height fraction, then normalize all panes.
     #[wasm_bindgen(js_name = setPaneHeightFraction)]
     pub fn set_pane_height_fraction(&mut self, pane_id: &str, fraction: f64) {
-        if let Some(pane) = self
-            .indicator_panes
-            .iter_mut()
-            .find(|pane| pane.pane_id == pane_id || pane.indicator_id == pane_id)
-        {
+        let by_id = self.indicator_panes.iter().any(|p| p.pane_id == pane_id);
+        if let Some(pane) = self.indicator_panes.iter_mut().find(|pane| {
+            if by_id {
+                pane.pane_id == pane_id
+            } else {
+                pane.indicator_id == pane_id
+            }
+        }) {
             pane.height_fraction = fraction.clamp(0.14, 0.5);
             self.normalize_indicator_panes();
             self.state.mark_dirty();
@@ -1277,6 +1299,69 @@ impl WasmChart {
             })
             .collect();
         serde_json::to_string(&list).unwrap_or_else(|_| "[]".to_string())
+    }
+
+    /// Die Indikatorwerte an einer Bar als JSON:
+    /// `{ time, crosshair, bar: { open, high, low, close, volume } | null,
+    ///    indicators: [{ id, indicatorId, params, values: [{ label, value, color, kind }] }] }`.
+    ///
+    /// Ohne `time` gilt die Bar unter dem Fadenkreuz, ohne Fadenkreuz auf dem Chart die letzte
+    /// (`crosshair` sagt, welcher Fall es war). Mit `time` die nächstliegende Bar. Die Werte
+    /// sind die gezeichneten Reihen in den gezeichneten Farben; eine Linie ohne Wert an dieser
+    /// Bar hat `null`.
+    #[wasm_bindgen(js_name = getValuesAt)]
+    pub fn get_values_at(&mut self, time: Option<i64>) -> String {
+        update_indicator_panes(&mut self.indicator_panes, self.state.candles());
+        let Some((candle, crosshair)) = self.state.bar_for_values(time.map(Seconds)) else {
+            return serde_json::json!({
+                "time": null, "crosshair": false, "bar": null, "indicators": [],
+            })
+            .to_string();
+        };
+        let indicators: Vec<serde_json::Value> = self
+            .indicator_panes
+            .iter()
+            .map(|pane| {
+                let values: Vec<serde_json::Value> = pane
+                    .values_at(&self.state, &self.indicator_panes, candle.time)
+                    .into_iter()
+                    .map(|v| {
+                        serde_json::json!({
+                            "label": v.label,
+                            "value": v.value,
+                            "color": v.color.to_css(),
+                            "kind": v.kind.as_str(),
+                        })
+                    })
+                    .collect();
+                serde_json::json!({
+                    "id": pane.pane_id,
+                    "indicatorId": pane.indicator_id,
+                    "params": pane.series.params(),
+                    "values": values,
+                })
+            })
+            .collect();
+        serde_json::json!({
+            "time": candle.time.0,
+            "crosshair": crosshair,
+            "bar": {
+                "open": candle.o, "high": candle.h, "low": candle.l,
+                "close": candle.c, "volume": candle.v,
+            },
+            "indicators": indicators,
+        })
+        .to_string()
+    }
+
+    /// Zeit der Bar unter dem Fadenkreuz, `undefined` wenn es nicht auf einer Bar steht.
+    /// Billig genug, um bei jeder Mausbewegung zu fragen, ob sich die Bar geändert hat.
+    #[wasm_bindgen(js_name = getCrosshairBarTime)]
+    pub fn get_crosshair_bar_time(&self) -> Option<i64> {
+        match self.state.bar_for_values(None) {
+            Some((candle, true)) => Some(candle.time.0),
+            _ => None,
+        }
     }
 
     fn normalize_indicator_panes(&mut self) {
