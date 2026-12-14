@@ -444,6 +444,9 @@ fn an_overlay_does_not_shrink_the_main_chart() {
         let mut state = ChartState::new(800, 400, Timeframe::M5);
         state.set_candles(candles.clone());
         state.fit_to_data();
+        // Die Preisskala bleibt stehen: Overlay-Bänder weiten die Auto-Skalierung
+        // sonst auf, und der Vergleich mäße deren Spanne statt der Höhe.
+        state.viewport.price_locked = true;
         let mut panes = match indicator {
             Some(name) => vec![IndicatorPane::new("p", name, HashMap::new(), 0.28).unwrap()],
             None => Vec::new(),
@@ -1101,4 +1104,145 @@ fn small_oscillator_values_use_the_whole_pane() {
     let spread =
         ys.iter().cloned().fold(f64::MIN, f64::max) - ys.iter().cloned().fold(f64::MAX, f64::min);
     assert!(spread > 30.0, "MACD-Linie flach: Streuung {spread:.2} px");
+}
+
+// --- Achsenmarken: Fadenkreuz, letzter Kurs, Auto-Skalierung mit Overlays ---
+
+fn texts(commands: &[RenderCommand]) -> Vec<String> {
+    commands
+        .iter()
+        .filter_map(|c| match c {
+            RenderCommand::Text { text, .. } => Some(text.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Gestrichelte Waagerechte auf Höhe `y`: viele kurze Linien.
+fn dashes_at(commands: &[RenderCommand], y: f64) -> usize {
+    commands
+        .iter()
+        .filter(|c| match c {
+            RenderCommand::Line { y1, y2, x1, x2, .. } => {
+                (y1 - y).abs() < 1e-6 && (y2 - y).abs() < 1e-6 && (x2 - x1) <= 4.0 + 1e-9
+            }
+            _ => false,
+        })
+        .count()
+}
+
+#[test]
+fn the_last_close_gets_a_dashed_line_and_a_price_box() {
+    let mut state = fitted(150);
+    let commands = frame(&mut state, &RenderExtras::default());
+
+    let last = state.candles().last().unwrap().c;
+    let y = state.viewport.price_to_y(last);
+    assert!(
+        dashes_at(&commands, y) > 20,
+        "gestrichelte Linie über den Chart"
+    );
+
+    let tag = commands
+        .iter()
+        .position(|c| matches!(c, RenderCommand::Text { text, .. } if text.parse::<f64>().is_ok_and(|v| (v - last).abs() < 0.01 * last.abs().max(1.0) && (v-last).abs() < 1.0)))
+        .is_some();
+    assert!(tag, "die Marke zeigt den letzten Schlusskurs");
+}
+
+#[test]
+fn the_last_price_can_be_switched_off() {
+    let mut state = fitted(150);
+    state.options.show_last_price = false;
+    let commands = frame(&mut state, &RenderExtras::default());
+
+    let last = state.candles().last().unwrap().c;
+    let y = state.viewport.price_to_y(last);
+    assert_eq!(dashes_at(&commands, y), 0);
+}
+
+#[test]
+fn the_crosshair_labels_price_and_time() {
+    let mut state = fitted(150);
+    state.options.show_last_price = false;
+    state.viewport.timezone_offset_minutes = 120;
+    state.update_crosshair(300.3, 120.0);
+    let commands = frame(&mut state, &RenderExtras::default());
+
+    let price = state.viewport.y_to_price(120.0);
+    let all = texts(&commands);
+    // Die Preismarke ist der Text am rechten Rand auf der Höhe des Fadenkreuzes.
+    let tag = commands.iter().find_map(|c| match c {
+        RenderCommand::Text { text, x, y, .. }
+            if (*x - 794.0).abs() < 1e-6 && (*y - 120.0).abs() < 1e-6 =>
+        {
+            text.parse::<f64>().ok()
+        }
+        _ => None,
+    });
+    let tag = tag.expect("Preismarke am Fadenkreuz");
+    assert!(
+        (tag - price).abs() < 0.01 * price.abs(),
+        "{tag} gegen {price}"
+    );
+
+    let bar = state.viewport.x_to_bar(300.3).round() as usize;
+    let time = state.candles()[bar].time;
+    let expected = kestrel_loom::core::time_axis::crosshair_label(time, 120, true);
+    assert!(all.contains(&expected), "Zeitmarke {expected} in {all:?}");
+}
+
+#[test]
+fn the_crosshair_over_a_pane_labels_the_pane_scale() {
+    let mut state = fitted(100);
+    state.options.show_last_price = false;
+    let mut panes = vec![IndicatorPane::new("rsi", "rsi", HashMap::new(), 0.28).unwrap()];
+    update_indicator_panes(&mut panes, state.candles());
+    let extras = RenderExtras {
+        indicator_panes: &panes,
+        ..Default::default()
+    };
+    // Pane liegt unten; 330 ist im RSI-Pane (Höhe 400, Pane ab ~288).
+    state.update_crosshair(300.0, 330.0);
+    let commands = frame(&mut state, &extras);
+
+    let value = commands.iter().rev().find_map(|c| match c {
+        RenderCommand::Text { text, x, .. } if (*x - 794.0).abs() < 1e-6 => {
+            text.parse::<f64>().ok()
+        }
+        _ => None,
+    });
+    let value = value.expect("Marke am rechten Rand");
+    assert!(
+        (-10.0..=110.0).contains(&value),
+        "RSI-Skala statt Preisskala: {value}"
+    );
+}
+
+#[test]
+fn auto_scale_keeps_the_overlay_bands_in_view() {
+    let mut state = fitted(150);
+    let mut panes = vec![IndicatorPane::new("bb", "bollinger", HashMap::new(), 0.28).unwrap()];
+    update_indicator_panes(&mut panes, state.candles());
+    let extras = RenderExtras {
+        indicator_panes: &panes,
+        ..Default::default()
+    };
+    frame(&mut state, &extras);
+
+    let range = state.viewport.time_range();
+    let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
+    for line in panes[0].series.lines() {
+        for (t, v) in &line.points {
+            if *t >= range.start && *t <= range.end && v.is_finite() {
+                lo = lo.min(*v);
+                hi = hi.max(*v);
+            }
+        }
+    }
+    let price = state.viewport.price;
+    assert!(
+        price.min <= lo && price.max >= hi,
+        "{price:?} gegen {lo}..{hi}"
+    );
 }

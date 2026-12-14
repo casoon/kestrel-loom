@@ -11,12 +11,14 @@ This file was started after 0.1.0; the entries for 0.2.0 are drawn from the git 
 
 ### Added
 
+- **Crosshair:** boxes with the price on the price axis (on the scale of the indicator pane when the pointer is over one) and with date and time under the time axis, in the chart's timezone.
 - **Indicators:** `indicators.catalog()` lists every indicator with its kestrel-chartkit family, description, placement (`overlay` or `pane`) and numeric parameters with default and range.
 - **Indicators:** `indicators.lines()` lists every line of each indicator with the color it is drawn in under the current theme.
 - **Pages:** the project site is available in English and German: start page and demo at `/de/` and `/de/demo/`, with a language switch in the header and `hreflang` links; the documentation stays English.
 - **Pages:** the demo is a small workspace: timeframes, chart types, drawing tools, presets, the indicator library grouped by family with search and parameter fields, view switches and a legend with the values under the crosshair.
 - **Pages:** project site with a live demo and the documentation.
 - **Pages:** the footer links the matching CASOON service page.
+- **Price scale:** the last close is drawn as a dashed line colored by the direction of the last candle, with a box on the price axis; `view.lastPrice(on?)` switches it, on by default.
 - **Time axis:** `view.timeframe(tf)` switches the bar duration at runtime; it used to be fixed when the chart was created.
 
 ### Changed
@@ -24,6 +26,7 @@ This file was started after 0.1.0; the entries for 0.2.0 are drawn from the git 
 - **Dependencies:** kestrel-chartkit is pinned to v0.53.0 (from v0.35.0); the indicator list offers only indicators that are fed by bars.
 - **JavaScript:** the render loop requests frames only after input, an API call or while a glide is running; an untouched chart does no work between frames.
 - **Pages:** the project site uses the current shared theme (0.27.0).
+- **Price scale:** auto-scaling includes overlay indicators (Bollinger, Keltner, Supertrend, Donchian), so their bands are no longer clipped.
 - **Price scale:** the price range follows the bars in view while zooming, panning or scrolling, as long as the price axis is not locked; dragging the chart vertically or scaling the price axis locks it, a double click or `view.resetPriceScale()` releases it.
 - **Rendering:** the canvas renderer sets fill, stroke and font only when they change, which shortens each frame.
 

@@ -1599,6 +1599,18 @@ impl WasmChart {
         self.state.options.show_scrollbar
     }
 
+    /// Letzten Schlusskurs als gestrichelte Linie mit Marke an der Preisachse ein- oder ausblenden.
+    #[wasm_bindgen(js_name = setShowLastPrice)]
+    pub fn set_show_last_price(&mut self, show: bool) {
+        self.state.options.show_last_price = show;
+        self.state.mark_dirty();
+    }
+
+    #[wasm_bindgen(js_name = getShowLastPrice)]
+    pub fn get_show_last_price(&self) -> bool {
+        self.state.options.show_last_price
+    }
+
     // ========== Timezone ==========
 
     /// Set timezone offset in minutes from UTC.

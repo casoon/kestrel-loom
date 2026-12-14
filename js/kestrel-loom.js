@@ -310,6 +310,9 @@ export async function createChart(canvas, options = {}) {
        */
       scrollbar: (on) =>
         on === undefined ? chart.getShowScrollbar() : chart.setShowScrollbar(on),
+      /** Letzter Schlusskurs als gestrichelte Linie mit Marke an der Preisachse. Standard: an. */
+      lastPrice: (on) =>
+        on === undefined ? chart.getShowLastPrice() : chart.setShowLastPrice(on),
       /**
        * Volumen unten in der Preis-Pane. Standard: aus. Der Chart weiß nicht, ob die
        * Quelle echtes Börsenvolumen liefert — das entscheidet der Aufrufer.

@@ -44,7 +44,7 @@ all()  at(x, y)  ohlcText()`}
   name="view"
   signature={`fit()  resize()  theme(isDark)  palette(colors)  info()  crosshair()  timeframe(tf?)
 logScale(on?)  priceLocked(on?)  scaleMode(mode?)  barSpacing(px?)  barWidthRatio(r)
-timezone(minutes?)  sessions(list)  showSessions(on)  rightOffset(bars?)  scrollbar(on?)
+timezone(minutes?)  sessions(list)  showSessions(on)  rightOffset(bars?)  scrollbar(on?)  lastPrice(on?)
 resetPriceScale()  resetTimeScale()  timeToX(time)  xToTime(x)`}
 >
   Getter when called without an argument, setter with one. `timeframe('1h')` switches the bar
@@ -57,7 +57,14 @@ resetPriceScale()  resetTimeScale()  timeToX(time)  xToTime(x)`}
 
   While `priceLocked()` is `false`, the price range follows the candles in view on every frame:
   zooming, panning and the scrollbar rescale it. Dragging the chart vertically or scaling the
-  price axis locks it; a double click or `resetPriceScale()` unlocks it again.
+  price axis locks it; a double click or `resetPriceScale()` unlocks it again. Overlay
+  indicators (Bollinger, Keltner, Supertrend, Donchian) count towards that range, so their
+  bands are not clipped.
+
+  `lastPrice(on?)` shows or hides the last close: a dashed line across the plot, colored by the
+  direction of the last candle, with a box on the price axis. It is on by default. The crosshair
+  adds a price box on the axis (on the scale of the pane under the pointer) and a time box under
+  the time axis.
 </ApiEntry>
 
 <ApiEntry
