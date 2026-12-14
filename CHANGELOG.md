@@ -18,12 +18,14 @@ This file was started after 0.1.0; the entries for 0.2.0 are drawn from the git 
 ### Changed
 
 - **Dependencies:** kestrel-chartkit is pinned to v0.53.0 (from v0.35.0); the indicator list offers only indicators that are fed by bars.
+- **JavaScript:** the render loop requests frames only after input, an API call or while a glide is running; an untouched chart does no work between frames.
 - **Pages:** the project site uses the current shared theme (0.27.0).
 - **Price scale:** the price range follows the bars in view while zooming, panning or scrolling, as long as the price axis is not locked; dragging the chart vertically or scaling the price axis locks it, a double click or `view.resetPriceScale()` releases it.
 - **Rendering:** the canvas renderer sets fill, stroke and font only when they change, which shortens each frame.
 
 ### Fixed
 
+- **Pages:** the demo describes zooming as it works: pinch or ⌘/Ctrl with the mouse wheel; the plain wheel scrolls the page.
 - **Panes:** the lowest indicator pane ends above the time axis and the time scrollbar, which used to cover its lowest values.
 - **Panes:** Williams %R is scaled to 0–100, the range kestrel-chartkit delivers; its line used to lie outside the pane.
 - **Panes:** the scale margin follows the value span instead of a fixed minimum span of 1, so oscillators with small values (such as MACD at low prices) no longer flatten to a line.

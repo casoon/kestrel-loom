@@ -31,7 +31,7 @@
   <body>
     <header>
       <h1>kestrel-loom</h1>
-      <select id="style">
+      <select id="style" aria-label="Darstellung">
         <option value="candlestick">Candlestick</option>
         <option value="ohlc">OHLC</option>
         <option value="hollow">Hollow</option>
@@ -40,7 +40,7 @@
         <option value="heikinashi">Heikin Ashi</option>
         <option value="renko:0.5">Renko</option>
       </select>
-      <select id="indicator"><option value="">— Indikator —</option></select>
+      <select id="indicator" aria-label="Indikator hinzufügen"><option value="">— Indikator —</option></select>
       <label><input type="checkbox" id="artifacts" /> Artefakte</label>
       <button id="fit">Fit</button>
       <button id="theme">Theme</button>
@@ -98,7 +98,7 @@
         chart.view.fit();
 
         document.getElementById('count').textContent = `${data.length} Kerzen`;
-        status.textContent = 'ok — Mausrad und Pinch zoomen, Wischen und Ziehen verschieben, Doppelklick setzt zurück.';
+        status.textContent = 'ok — ⌘/Strg + Mausrad oder Pinch zoomt, Ziehen und waagrechtes Wischen verschieben, Doppelklick setzt zurück.';
 
         const indicatorSelect = document.getElementById('indicator');
         const all = chart.indicators.available();

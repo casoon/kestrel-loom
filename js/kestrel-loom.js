@@ -61,6 +61,11 @@ export async function createChart(canvas, options = {}) {
   const rect = canvas.getBoundingClientRect();
   const chart = new WasmChart(rect.width || canvas.width, rect.height || canvas.height, timeframe);
 
+  // Zustand der Zeichenschleife (unten); hier oben, weil `applySize` sie schon
+  // beim Einrichten weckt.
+  let frame = null;
+  let running = false;
+
   const applySize = () => {
     const r = canvas.getBoundingClientRect();
     if (r.width < 1 || r.height < 1) return;
@@ -74,6 +79,7 @@ export async function createChart(canvas, options = {}) {
       canvas.height = Math.round(r.height * dpr);
     }
     chart.resize(r.width, r.height);
+    wake();
   };
 
   let attached = false;
@@ -85,9 +91,15 @@ export async function createChart(canvas, options = {}) {
   if (palette) chart.setPalette(JSON.stringify(palette));
 
   const teardown = [];
+  // Jede Eingabe kann den Zustand ändern: danach einen Frame anfordern. `wake` ist
+  // erst weiter unten definiert, wird aber erst beim Ereignis gerufen.
   const on = (target, type, handler, opts) => {
-    target.addEventListener(type, handler, opts);
-    teardown.push(() => target.removeEventListener(type, handler, opts));
+    const wrapped = (e) => {
+      handler(e);
+      wake();
+    };
+    target.addEventListener(type, wrapped, opts);
+    teardown.push(() => target.removeEventListener(type, wrapped, opts));
   };
   const local = (e) => {
     const r = canvas.getBoundingClientRect();
@@ -213,27 +225,45 @@ export async function createChart(canvas, options = {}) {
     teardown.push(() => query.removeEventListener('change', onRatioChange));
   }
 
-  let frame = null;
-  let running = false;
+  // Die Schleife läuft nur, solange es etwas zu tun gibt: nach einer Eingabe oder
+  // einem API-Aufruf ein Frame, während eines Nachlaufs so lange, wie er sich
+  // bewegt. Ein unberührter Chart fordert keine Frames an.
   const draw = () => chart.render();
   const loop = () => {
+    frame = null;
     if (!running) return;
     // Nachlauf nach einer Wischgeste fortschreiben; markiert den Zustand als
     // verändert, solange er sich bewegt.
-    chart.tick(performance.now());
+    const moving = chart.tick(performance.now());
     if (chart.isDirty()) draw();
-    frame = requestAnimationFrame(loop);
+    if (moving) frame = requestAnimationFrame(loop);
   };
+  function wake() {
+    if (running && frame === null) frame = requestAnimationFrame(loop);
+  }
   if (autoRender) {
     running = true;
-    frame = requestAnimationFrame(loop);
+    wake();
   } else {
     draw();
   }
 
-  return {
+  // Nach jedem Aufruf über die Hülle oder `raw` einen Frame anfordern; die
+  // Schleife zeichnet nur, wenn der Aufruf den Zustand wirklich verändert hat.
+  const waking = (fn) => (...args) => {
+    const result = fn(...args);
+    wake();
+    return result;
+  };
+  const raw = new Proxy(chart, {
+    get(target, key) {
+      const value = target[key];
+      return typeof value === 'function' ? waking(value.bind(target)) : value;
+    },
+  });
+  const api = {
     /** Die flache WASM-Fassade, falls etwas fehlt. */
-    raw: chart,
+    raw,
 
     /** Sofort zeichnen, unabhängig von der Schleife. */
     render: draw,
@@ -366,4 +396,11 @@ export async function createChart(canvas, options = {}) {
       chart.free();
     },
   };
+  for (const group of Object.values(api)) {
+    if (group === raw || typeof group !== 'object') continue;
+    for (const [key, fn] of Object.entries(group)) {
+      if (typeof fn === 'function') group[key] = waking(fn);
+    }
+  }
+  return api;
 }
