@@ -13,7 +13,9 @@ This file was started after 0.1.0; the entries for 0.2.0 are drawn from the git 
 
 - **Crosshair:** boxes with the price on the price axis (on the scale of the indicator pane when the pointer is over one) and with date and time under the time axis, in the chart's timezone.
 - **Indicators:** `indicators.catalog()` lists every indicator with its kestrel-chartkit family, description, placement (`overlay` or `pane`) and numeric parameters with default and range.
-- **Indicators:** `indicators.lines()` lists every line of each indicator with the color it is drawn in under the current theme.
+- **Indicators:** `indicators.lines()` lists every line of each indicator with the color it is drawn in under the current theme and, new, its display `kind` (`line`, `histogram`, `dots` or `pivots`).
+- **Indicators:** display kinds per output line, kept as a table in the core because kestrel-chartkit has no render hints: histogram outputs (MACD, PPO, KST, TRIX, WaveTrend, Klinger) are drawn as bars from zero, colored by sign and lighter while they shrink; Parabolic SAR is drawn as dots; unknown lines stay lines.
+- **Indicators:** dashed reference lines in the pane: the thresholds kestrel-chartkit marks in its parameter specification (RSI overbought and oversold, Williams %R, CCI, MFI and others) at the values of the instance's current parameters, and a zero line for oscillators that swing around a center (MACD).
 - **Pages:** the project site is available in English and German: start page and demo at `/de/` and `/de/demo/`, with a language switch in the header and `hreflang` links; the documentation stays English.
 - **Pages:** the demo is a small workspace: timeframes, chart types, drawing tools, presets, the indicator library grouped by family with search and parameter fields, view switches and a legend with the values under the crosshair.
 - **Pages:** project site with a live demo and the documentation.
@@ -24,6 +26,9 @@ This file was started after 0.1.0; the entries for 0.2.0 are drawn from the git 
 ### Changed
 
 - **Dependencies:** kestrel-chartkit is pinned to v0.53.0 (from v0.35.0); the indicator list offers only indicators that are fed by bars.
+- **Indicators:** the line palette has eight colors per theme instead of four, and the n-th overlay starts at color n, so EMA and SMA no longer share their first color; pane indicators keep their colors.
+- **Indicators:** Supertrend draws only the active side in the bullish or bearish color of the chart options, and the path breaks at a trend flip instead of drawing a vertical connector.
+- **Indicators:** ZigZag is drawn as straight segments between its pivots, placed on the pivot bar, instead of a step line that carries the last pivot forward.
 - **JavaScript:** the render loop requests frames only after input, an API call or while a glide is running; an untouched chart does no work between frames.
 - **Pages:** the project site uses the current shared theme (0.27.0).
 - **Price scale:** auto-scaling includes overlay indicators (Bollinger, Keltner, Supertrend, Donchian), so their bands are no longer clipped.

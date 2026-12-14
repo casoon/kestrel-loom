@@ -49,8 +49,8 @@ pub use generator::{
     CandleGenerator, GeneratorConfig, MarketType, Scenario, Trend, VolatilityRegime,
 };
 pub use indicators::{
-    catalog as indicator_catalog, placement_for, CatalogEntry, CatalogParam, IndicatorLine,
-    IndicatorPlacement, IndicatorSeries,
+    catalog as indicator_catalog, line_kind_for, placement_for, CatalogEntry, CatalogParam,
+    IndicatorLine, IndicatorPlacement, IndicatorSeries, LineKind,
 };
 pub use invalidation::{
     InvalidationLevel, InvalidationLevels, InvalidationMask, LayeredInvalidation, RenderLayer,

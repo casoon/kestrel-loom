@@ -1250,7 +1250,7 @@ impl WasmChart {
     }
 
     /// Alle Indikatoren mit ihren Linien und deren Farbe im aktuellen Theme, als JSON:
-    /// `[{ id, indicatorId, placement: "overlay" | "pane", lines: [{ label, color }] }]`.
+    /// `[{ id, indicatorId, placement: "overlay" | "pane", lines: [{ label, kind, color }] }]`.
     ///
     /// Für Legenden außerhalb des Charts. Rechnet zuvor die Kerzen ein, die noch kein Frame
     /// gesehen hat; eine Linie erscheint, sobald sie einen Wert hat.
@@ -1262,9 +1262,11 @@ impl WasmChart {
             .iter()
             .map(|pane| {
                 let lines: Vec<serde_json::Value> = pane
-                    .line_colors(&self.state)
+                    .line_colors(&self.state, &self.indicator_panes)
                     .into_iter()
-                    .map(|(label, color)| serde_json::json!({ "label": label, "color": color.to_css() }))
+                    .map(|(label, kind, color)| {
+                        serde_json::json!({ "label": label, "kind": kind.as_str(), "color": color.to_css() })
+                    })
                     .collect();
                 serde_json::json!({
                     "id": pane.pane_id,

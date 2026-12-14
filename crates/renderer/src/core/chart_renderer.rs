@@ -7,9 +7,10 @@
 
 use std::collections::HashMap;
 
-use crate::core::indicators::{IndicatorPlacement, IndicatorSeries};
+use crate::core::indicators::{IndicatorLine, IndicatorPlacement, IndicatorSeries, LineKind};
 use crate::core::scrollbar::{ScrollbarGeometry, SCROLLBAR_HEIGHT};
 use crate::core::types::Seconds;
+use crate::core::viewport::TimeRange;
 use crate::core::{Candle, ChartState, FootprintCandle};
 use crate::primitives::Color;
 use crate::rendering::Renderer;
@@ -45,14 +46,20 @@ impl IndicatorPane {
         self.placement() == IndicatorPlacement::Pane
     }
 
-    /// Die Linien mit Werten und die Farbe, in der sie gezeichnet werden — gezählt wie beim
-    /// Zeichnen, damit eine Legende außerhalb des Charts dieselben Farben nennt.
-    pub fn line_colors(&self, state: &ChartState) -> Vec<(&'static str, Color)> {
-        let dark = is_dark(state);
+    /// Die Linien mit Werten, ihre Darstellungsart und die Farbe, in der sie gezeichnet
+    /// werden — gezählt wie beim Zeichnen, damit eine Legende außerhalb des Charts dieselben
+    /// Farben nennt. `panes` sind alle Indikatoren des Charts: die Farbe eines Overlays hängt
+    /// davon ab, das wievielte Overlay es ist.
+    pub fn line_colors(
+        &self,
+        state: &ChartState,
+        panes: &[IndicatorPane],
+    ) -> Vec<(&'static str, LineKind, Color)> {
+        let slot = color_slot(panes, self);
         self.series
             .lines()
             .enumerate()
-            .map(|(index, line)| (line.label, line_color(index, dark)))
+            .map(|(index, line)| (line.label, line.kind, paint_for(state, slot + index, line)))
             .collect()
     }
 
@@ -777,20 +784,33 @@ fn main_chart_height(indicator_panes: &[IndicatorPane], height: f64) -> f64 {
     height * (1.0 - indicator_total).max(0.38)
 }
 
-/// Farbe der n-ten Linie eines Indikators — vier ruhige Töne je Theme, wie im
-/// ruhigen Chart (chartlet). Höchstens vier Farben: mehr trennt das Auge nicht, und
-/// die Kerzen sollen führen.
+/// Anzahl der Töne je Theme. Mehr als acht trennt das Auge nicht mehr.
+const PALETTE_SIZE: usize = 8;
+
+/// Farbe der n-ten Linie eines Indikators — acht ruhige Töne je Theme, wie im ruhigen
+/// Chart (chartlet). Der Index läuft ringförmig durch die Palette.
 fn line_color(index: usize, dark: bool) -> Color {
-    let (r, g, b) = match (dark, index) {
-        (true, 0) => (126, 166, 255),
-        (true, 1) => (255, 156, 114),
-        (true, 2) => (154, 167, 189),
-        (true, _) => (226, 232, 244),
-        (false, 0) => (37, 99, 235),
-        (false, 1) => (194, 65, 12),
-        (false, 2) => (71, 85, 105),
-        (false, _) => (17, 24, 39),
-    };
+    const DARK: [(u8, u8, u8); PALETTE_SIZE] = [
+        (126, 166, 255),
+        (255, 156, 114),
+        (154, 167, 189),
+        (226, 232, 244),
+        (196, 148, 255),
+        (240, 205, 110),
+        (96, 214, 196),
+        (244, 140, 180),
+    ];
+    const LIGHT: [(u8, u8, u8); PALETTE_SIZE] = [
+        (37, 99, 235),
+        (194, 65, 12),
+        (71, 85, 105),
+        (17, 24, 39),
+        (126, 34, 206),
+        (161, 98, 7),
+        (13, 148, 136),
+        (190, 24, 93),
+    ];
+    let (r, g, b) = if dark { DARK } else { LIGHT }[index % PALETTE_SIZE];
     Color::rgba(r, g, b, if index == 0 { 0.95 } else { 0.85 })
 }
 
@@ -800,6 +820,30 @@ fn series_color(state: &ChartState, index: usize) -> Color {
     match (index, state.options.line_color) {
         (0, Some(color)) => color.with_alpha(0.95),
         _ => line_color(index, is_dark(state)),
+    }
+}
+
+/// Erster Paletteneintrag eines Indikators. Das n-te Overlay beginnt bei Farbe n, damit zwei
+/// Overlays nie dieselbe erste Farbe tragen (EMA und SMA). Panes beginnen stets bei 0 — ihre
+/// Farben bleiben stabil, egal was sonst im Chart liegt.
+pub(crate) fn color_slot(panes: &[IndicatorPane], pane: &IndicatorPane) -> usize {
+    if pane.placement() != IndicatorPlacement::Overlay {
+        return 0;
+    }
+    panes
+        .iter()
+        .filter(|p| p.placement() == IndicatorPlacement::Overlay)
+        .position(|p| std::ptr::eq(p, pane))
+        .unwrap_or(0)
+}
+
+/// Farbe einer Linie: Supertrend und Histogramme folgen den Kerzenfarben der Optionen, alles
+/// andere der Palette ab Platz `slot_index`.
+fn paint_for(state: &ChartState, slot_index: usize, line: &IndicatorLine) -> Color {
+    match (line.label, line.kind) {
+        ("bullish", _) | (_, LineKind::Histogram) => state.options.bullish_color.with_alpha(0.95),
+        ("bearish", _) => state.options.bearish_color.with_alpha(0.95),
+        _ => series_color(state, slot_index),
     }
 }
 
@@ -821,15 +865,104 @@ fn render_overlay_indicators(
         .iter()
         .filter(|pane| pane.placement() == IndicatorPlacement::Overlay)
     {
+        let slot = color_slot(indicator_panes, pane);
         for (index, line) in pane.series.lines().enumerate() {
-            let points: Vec<(f64, f64)> = line
-                .points
-                .iter()
-                .filter(|(time, _)| *time >= visible_time.start && *time <= visible_time.end)
-                .map(|(time, value)| (vp.time_to_x(*time), vp.price_to_y(*value)))
-                .collect();
-            if points.len() >= 2 {
-                renderer.draw_polyline(&points, series_color(state, index), 1.4);
+            let segments = visible_segments(line, &visible_time);
+            draw_line_shape(
+                renderer,
+                state,
+                line,
+                &segments,
+                paint_for(state, slot + index, line),
+                1.4,
+                &|value| vp.price_to_y(value),
+            );
+        }
+    }
+}
+
+/// Sichtbare Teilpfade einer Linie: an `breaks` getrennt, auf den Zeitausschnitt
+/// beschränkt. Bei [`LineKind::Pivots`] zählt der Eckpunkt vor und nach dem Ausschnitt mit,
+/// sonst fehlte die Strecke, die ins Bild läuft.
+fn visible_segments(line: &IndicatorLine, range: &TimeRange) -> Vec<Vec<(Seconds, f64)>> {
+    let points = &line.points;
+    let mut keep: std::ops::Range<usize> = 0..points.len();
+    if line.kind == LineKind::Pivots {
+        let first = points.partition_point(|(t, _)| *t < range.start);
+        let end = points.partition_point(|(t, _)| *t <= range.end);
+        keep = first.saturating_sub(1)..(end + 1).min(points.len());
+    }
+
+    let mut segments: Vec<Vec<(Seconds, f64)>> = vec![Vec::new()];
+    let mut breaks = line.breaks.iter().peekable();
+    for (i, point) in points.iter().enumerate() {
+        if breaks.next_if(|b| **b <= i).is_some() && !segments.last().is_some_and(Vec::is_empty) {
+            segments.push(Vec::new());
+        }
+        let (time, value) = *point;
+        let visible = line.kind == LineKind::Pivots && keep.contains(&i)
+            || line.kind != LineKind::Pivots && time >= range.start && time <= range.end;
+        if visible && value.is_finite() {
+            segments
+                .last_mut()
+                .expect("mindestens ein Pfad")
+                .push(*point);
+        }
+    }
+    segments.retain(|s| !s.is_empty());
+    segments
+}
+
+/// Zeichnet eine Linie in ihrer Darstellungsart. `y_of` bildet Werte auf y ab — Preisskala
+/// beim Overlay, Panoskala im Pane.
+fn draw_line_shape(
+    renderer: &mut dyn Renderer,
+    state: &ChartState,
+    line: &IndicatorLine,
+    segments: &[Vec<(Seconds, f64)>],
+    color: Color,
+    width: f64,
+    y_of: &dyn Fn(f64) -> f64,
+) {
+    let vp = &state.viewport;
+    match line.kind {
+        LineKind::Line | LineKind::Pivots => {
+            for segment in segments {
+                let points: Vec<(f64, f64)> = segment
+                    .iter()
+                    .map(|(time, value)| (vp.time_to_x(*time), y_of(*value)))
+                    .collect();
+                if points.len() >= 2 {
+                    renderer.draw_polyline(&points, color, width);
+                }
+            }
+        }
+        LineKind::Dots => {
+            for (time, value) in segments.iter().flatten() {
+                renderer.draw_circle(vp.time_to_x(*time), y_of(*value), 1.8, color);
+            }
+        }
+        LineKind::Histogram => {
+            let zero_y = y_of(0.0);
+            let bar_w = (vp.bar_width() * 0.7).max(1.0);
+            let (up, down) = (state.options.bullish_color, state.options.bearish_color);
+            for segment in segments {
+                let mut previous: Option<f64> = None;
+                for (time, value) in segment {
+                    // Schrumpfende Balken heller: der Schwung lässt nach.
+                    let shrinking = previous.is_some_and(|p| value.abs() < p.abs());
+                    previous = Some(*value);
+                    let base = if *value >= 0.0 { up } else { down };
+                    let fill = base.with_alpha(if shrinking { 0.45 } else { 0.9 });
+                    let y = y_of(*value);
+                    renderer.fill_rect(
+                        vp.time_to_x(*time) - bar_w / 2.0,
+                        y.min(zero_y),
+                        bar_w,
+                        (y - zero_y).abs().max(1.0),
+                        fill,
+                    );
+                }
             }
         }
     }
@@ -1019,18 +1152,24 @@ fn render_indicator_panes(
             let span = max_v - min_v;
             let value_to_y = |value: f64| plot_top + plot_h - ((value - min_v) / span) * plot_h;
 
-            for (index, line) in lines.iter().enumerate() {
-                let points: Vec<(f64, f64)> = line
-                    .iter()
-                    .map(|(time, value)| (vp.time_to_x(*time), value_to_y(*value)))
-                    .collect();
-                if points.len() >= 2 {
-                    renderer.draw_polyline(
-                        &points,
-                        series_color(state, index),
-                        if index == 0 { 1.6 } else { 1.2 },
-                    );
+            // Referenzlinien unter den Werten: Schwellen (RSI 70/30) und Mittellinien.
+            for level in pane.series.reference_levels() {
+                if level > min_v && level < max_v {
+                    draw_reference_line(renderer, value_to_y(level), content_w, text);
                 }
+            }
+
+            let slot = color_slot(indicator_panes, pane);
+            for (index, (line, segments)) in pane.series.lines().zip(&lines).enumerate() {
+                draw_line_shape(
+                    renderer,
+                    state,
+                    line,
+                    segments,
+                    paint_for(state, slot + index, line),
+                    if index == 0 { 1.6 } else { 1.2 },
+                    &value_to_y,
+                );
             }
 
             // Gitter und Beschriftung auf glatten Marken des Panes.
@@ -1066,44 +1205,42 @@ fn render_indicator_panes(
     }
 }
 
-/// Sichtbare, endliche Punkte aller Linien eines Panes.
-fn pane_lines(pane: &IndicatorPane, state: &ChartState) -> Vec<Vec<(Seconds, f64)>> {
+/// Sichtbare, endliche Teilpfade aller Linien eines Panes.
+fn pane_lines(pane: &IndicatorPane, state: &ChartState) -> Vec<Vec<Vec<(Seconds, f64)>>> {
     let visible_time = state.viewport.time_range();
     pane.series
         .lines()
-        .map(|line| {
-            line.points
-                .iter()
-                .copied()
-                .filter(|(time, value)| {
-                    *time >= visible_time.start && *time <= visible_time.end && value.is_finite()
-                })
-                .collect()
-        })
+        .map(|line| visible_segments(line, &visible_time))
         .collect()
 }
 
 /// Wertebereich eines Panes samt Rand; `None`, wenn zu wenig sichtbare Punkte da sind.
-fn pane_value_range(pane: &IndicatorPane, lines: &[Vec<(Seconds, f64)>]) -> Option<(f64, f64)> {
-    if lines.first().map(|l| l.len()).unwrap_or(0) < 2 {
+fn pane_value_range(
+    pane: &IndicatorPane,
+    lines: &[Vec<Vec<(Seconds, f64)>>],
+) -> Option<(f64, f64)> {
+    let count = |line: &Vec<Vec<(Seconds, f64)>>| line.iter().map(Vec::len).sum::<usize>();
+    if lines.first().map(count).unwrap_or(0) < 2 {
         return None;
     }
-    let mut min_v = lines
-        .iter()
-        .flatten()
-        .map(|(_, v)| *v)
-        .fold(f64::INFINITY, f64::min);
-    let mut max_v = lines
-        .iter()
-        .flatten()
-        .map(|(_, v)| *v)
-        .fold(f64::NEG_INFINITY, f64::max);
+    let values = || lines.iter().flatten().flatten().map(|(_, v)| *v);
+    let mut min_v = values().fold(f64::INFINITY, f64::min);
+    let mut max_v = values().fold(f64::NEG_INFINITY, f64::max);
     if matches!(
         pane.indicator_id.as_str(),
         "rsi" | "stochastic" | "williams_r"
     ) {
         min_v = 0.0;
         max_v = 100.0;
+    }
+    // Balken wachsen von der Nulllinie: sie gehört in den Bereich.
+    if pane
+        .series
+        .lines()
+        .any(|line| line.kind == LineKind::Histogram)
+    {
+        min_v = min_v.min(0.0);
+        max_v = max_v.max(0.0);
     }
     // Rand relativ zur Spanne: eine feste Mindestspanne drückte kleine Werte
     // (MACD bei niedrigen Kursen) zu einer flachen Linie.
@@ -1114,6 +1251,18 @@ fn pane_value_range(pane: &IndicatorPane, lines: &[Vec<(Seconds, f64)>]) -> Opti
         (min_v.abs() * 0.1).max(f64::EPSILON)
     };
     Some((min_v - pad, max_v + pad))
+}
+
+/// Gestrichelte Referenzlinie (Schwelle, Mittellinie) über die Breite des Panes.
+fn draw_reference_line(renderer: &mut dyn Renderer, y: f64, width: f64, color: Color) {
+    const DASH_PX: f64 = 4.0;
+    const GAP_PX: f64 = 3.0;
+    let color = color.with_alpha(0.45);
+    let mut x = 0.0;
+    while x < width {
+        renderer.draw_line(x, y, (x + DASH_PX).min(width), y, color, 1.0);
+        x += DASH_PX + GAP_PX;
+    }
 }
 
 /// Zeichenfläche eines Panes unter dem Titelstreifen: `(plot_top, plot_h)`.
@@ -1450,6 +1599,57 @@ fn render_axes(state: &ChartState, indicator_panes: &[IndicatorPane], renderer: 
             LABEL_FONT_PX,
             crate::rendering::TextAlign::Center,
             crate::rendering::TextBaseline::Bottom,
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::Timeframe;
+
+    fn pane(id: &str, indicator: &str) -> IndicatorPane {
+        IndicatorPane::new(id, indicator, HashMap::new(), 0.2).unwrap()
+    }
+
+    #[test]
+    fn the_palette_has_eight_distinct_colours_per_theme() {
+        for dark in [true, false] {
+            let colors: Vec<(u8, u8, u8)> = (0..PALETTE_SIZE)
+                .map(|i| {
+                    let c = line_color(i, dark);
+                    (c.r, c.g, c.b)
+                })
+                .collect();
+            let unique: std::collections::HashSet<_> = colors.iter().collect();
+            assert_eq!(unique.len(), PALETTE_SIZE);
+            assert_eq!(line_color(PALETTE_SIZE, dark).r, colors[0].0, "rotiert");
+        }
+    }
+
+    #[test]
+    fn overlays_start_at_consecutive_colours_and_panes_stay_put() {
+        let state = ChartState::new(800, 400, Timeframe::M5);
+        let panes = vec![
+            pane("rsi", "rsi"),
+            pane("ema", "ema"),
+            pane("sma", "sma"),
+            pane("macd", "macd"),
+        ];
+        assert_eq!(color_slot(&panes, &panes[1]), 0);
+        assert_eq!(color_slot(&panes, &panes[2]), 1);
+        assert_eq!(color_slot(&panes, &panes[0]), 0);
+        assert_eq!(color_slot(&panes, &panes[3]), 0);
+
+        let dark = is_dark(&state);
+        let first = |p: &IndicatorPane| {
+            let c = line_color(color_slot(&panes, p), dark);
+            (c.r, c.g, c.b)
+        };
+        assert_ne!(
+            first(&panes[1]),
+            first(&panes[2]),
+            "EMA und SMA nicht gleich"
         );
     }
 }

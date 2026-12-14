@@ -7,10 +7,13 @@
 //! Das ist der Bruch mit `loomcharts` Modell, das jeden Indikator bei jedem Frame
 //! über das volle Fenster neu rechnete.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 
 use kestrel_chartkit::artifact::Artifact;
-use kestrel_chartkit::indicator::registry::{build_checked, catalog_of, IndicatorInput};
+use kestrel_chartkit::indicator::definition::definition;
+use kestrel_chartkit::indicator::registry::{
+    build_checked, catalog_of, output_range, threshold_params, IndicatorInput, OutputRange,
+};
 use kestrel_chartkit::{output_unit, Bar, Indicator, IndicatorUnit};
 
 use crate::core::types::Seconds;
@@ -60,6 +63,63 @@ const LINE_ORDER: &[&str] = &[
     "senkou_a",
     "senkou_b",
 ];
+
+/// Wie eine Linie gezeichnet wird.
+///
+/// Chartkit kennt keine Darstellungshinweise; die Zuordnung steht deshalb als Tabelle
+/// in [`line_kind_for`], geschlüsselt nach Indikatorname und Linienbezeichnung.
+/// Unbekanntes bleibt [`LineKind::Line`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum LineKind {
+    /// Durchgehender Linienzug.
+    #[default]
+    Line,
+    /// Balken von der Nulllinie, nach Vorzeichen gefärbt (MACD-Histogramm).
+    Histogram,
+    /// Einzelne Punkte ohne Verbindung (Parabolic SAR).
+    Dots,
+    /// Gerade Strecken zwischen wenigen Eckpunkten (ZigZag): Zwischen zwei Punkten liegen
+    /// beliebig viele Kerzen, deshalb zählt auch der letzte Eckpunkt vor dem sichtbaren
+    /// Ausschnitt.
+    Pivots,
+}
+
+impl LineKind {
+    /// Name für die JS-Seite: `"line"`, `"histogram"`, `"dots"`, `"pivots"`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            LineKind::Line => "line",
+            LineKind::Histogram => "histogram",
+            LineKind::Dots => "dots",
+            LineKind::Pivots => "pivots",
+        }
+    }
+}
+
+/// Darstellungsart je (Indikator, Linie). `"*"` gilt für jeden Indikator.
+const LINE_KINDS: &[(&str, &str, LineKind)] = &[
+    ("*", "hist", LineKind::Histogram),
+    ("parabolic_sar", "value", LineKind::Dots),
+    ("zigzag", "value", LineKind::Pivots),
+];
+
+/// Wie die Linie `label` des Indikators `name` gezeichnet wird.
+pub fn line_kind_for(name: &str, label: &str) -> LineKind {
+    LINE_KINDS
+        .iter()
+        .find(|(n, l, _)| (*n == "*" || *n == name) && *l == label)
+        .map_or(LineKind::Line, |(_, _, kind)| *kind)
+}
+
+/// Linienbezeichnungen eines Indikators. Supertrend zeigt nur die jeweils aktive Seite,
+/// getrennt nach Trend; alle anderen die feste Reihenfolge [`LINE_ORDER`].
+fn labels_for(name: &str) -> &'static [&'static str] {
+    match name {
+        "supertrend" => &["bullish", "bearish"],
+        _ => LINE_ORDER,
+    }
+}
+
 /// Wohin dieser Indikator gehört.
 ///
 /// Nur [`IndicatorUnit::Price`] teilt die Skala der Kerzen. Jede andere Einheit —
@@ -146,7 +206,11 @@ pub fn catalog() -> Vec<CatalogEntry> {
 #[derive(Debug, Clone, Default)]
 pub struct IndicatorLine {
     pub label: &'static str,
+    pub kind: LineKind,
     pub points: Vec<(Seconds, f64)>,
+    /// Indizes in `points`, an denen ein neuer Pfad beginnt — der Punkt davor wird nicht
+    /// mit ihm verbunden (Supertrend beim Trendwechsel).
+    pub breaks: Vec<usize>,
 }
 
 /// Eine laufende Indikator-Instanz mit ihren bisherigen Ausgaben.
@@ -169,6 +233,12 @@ pub struct IndicatorSeries {
     fed: usize,
     /// Zeitstempel der zuletzt eingespeisten Kerze — erkennt Serienwechsel.
     last_time: Option<Seconds>,
+    /// Supertrend: Trend der Vorgängerbar; ZigZag: Richtung des letzten Eckpunkts.
+    last_marker: Option<f64>,
+    /// ZigZag: Chartkit meldet einen Eckpunkt erst `depth` Kerzen später. Zeiten der
+    /// letzten `depth + 1` Kerzen, damit der Eckpunkt dort steht, wo er liegt.
+    pivot_lag: usize,
+    recent_times: VecDeque<Seconds>,
 }
 
 impl IndicatorSeries {
@@ -178,20 +248,30 @@ impl IndicatorSeries {
     /// ein Chart, der einen falsch benannten Indikator einfach weglässt, lügt.
     pub fn new(name: &str, params: HashMap<String, f64>) -> Result<Self, String> {
         let inner = build_checked(name, &params).map_err(|e| format!("{e:?}"))?;
+        let pivot_lag = if name == "zigzag" {
+            zigzag_depth(&params)
+        } else {
+            0
+        };
         Ok(Self {
             name: name.to_string(),
             params,
             inner,
-            lines: LINE_ORDER
+            lines: labels_for(name)
                 .iter()
                 .map(|label| IndicatorLine {
                     label,
+                    kind: line_kind_for(name, label),
                     points: Vec::new(),
+                    breaks: Vec::new(),
                 })
                 .collect(),
             artifacts: Vec::new(),
             fed: 0,
             last_time: None,
+            last_marker: None,
+            pivot_lag,
+            recent_times: VecDeque::new(),
         })
     }
 
@@ -226,6 +306,33 @@ impl IndicatorSeries {
         placement_for(&self.name)
     }
 
+    /// Die Werte, an denen dieser Indikator Referenzlinien bekommt, aufsteigend:
+    /// Schwellen aus Chartkits Parameterspezifikation (RSI `overbought`/`oversold`) mit
+    /// den **aktuellen** Parametern der Instanz, und die Mitte bei Oszillatoren, die um
+    /// eine Mittellinie schwanken (MACD um 0).
+    pub fn reference_levels(&self) -> Vec<f64> {
+        let spec = definition(&self.name);
+        let mut levels: Vec<f64> = threshold_params(&self.name)
+            .iter()
+            .filter_map(|param| {
+                self.params.get(*param).copied().or_else(|| {
+                    spec?
+                        .params
+                        .iter()
+                        .find(|p| p.name == *param)
+                        .and_then(|p| p.f64_default())
+                })
+            })
+            .collect();
+        if let OutputRange::Centered { center } = output_range(&self.name) {
+            levels.push(center);
+        }
+        levels.retain(|v| v.is_finite());
+        levels.sort_by(|a, b| a.total_cmp(b));
+        levels.dedup();
+        levels
+    }
+
     /// Artefakte der zuletzt meldenden Bar.
     pub fn artifacts(&self) -> &[Artifact] {
         &self.artifacts
@@ -236,10 +343,13 @@ impl IndicatorSeries {
         self.inner.reset();
         for line in &mut self.lines {
             line.points.clear();
+            line.breaks.clear();
         }
         self.artifacts.clear();
         self.fed = 0;
         self.last_time = None;
+        self.last_marker = None;
+        self.recent_times.clear();
     }
 
     /// Speist alle noch nicht verarbeiteten Kerzen ein.
@@ -266,18 +376,32 @@ impl IndicatorSeries {
                 candle.c,
                 candle.v,
             );
+            if self.pivot_lag > 0 {
+                self.recent_times.push_back(candle.time);
+                if self.recent_times.len() > self.pivot_lag + 1 {
+                    self.recent_times.pop_front();
+                }
+            }
             if let Some(out) = self.inner.on_bar(&bar) {
-                for line in &mut self.lines {
-                    let value = match line.label {
-                        "value" => Some(out.value),
-                        "secondary" => out.secondary,
-                        "signal" => out.signal.or_else(|| out.extra.get("signal").copied()),
-                        key if SERIES_EXTRA_KEYS.contains(&key) => out.extra.get(key).copied(),
-                        _ => None,
-                    };
-                    if let Some(v) = value {
-                        if v.is_finite() {
-                            line.points.push((candle.time, v));
+                match self.name.as_str() {
+                    "supertrend" => self.push_supertrend(candle.time, &out),
+                    "zigzag" => self.push_zigzag(&out),
+                    _ => {
+                        for line in &mut self.lines {
+                            let value = match line.label {
+                                "value" => Some(out.value),
+                                "secondary" => out.secondary,
+                                "signal" => out.signal.or_else(|| out.extra.get("signal").copied()),
+                                key if SERIES_EXTRA_KEYS.contains(&key) => {
+                                    out.extra.get(key).copied()
+                                }
+                                _ => None,
+                            };
+                            if let Some(v) = value {
+                                if v.is_finite() {
+                                    line.points.push((candle.time, v));
+                                }
+                            }
                         }
                     }
                 }
@@ -290,6 +414,57 @@ impl IndicatorSeries {
         }
         self.fed = candles.len();
     }
+
+    /// Supertrend: nur die aktive Seite, im Trend getrennt. Beim Wechsel beginnt auf der
+    /// neuen Seite ein neuer Pfad, die alte endet — kein senkrechter Verbinder.
+    fn push_supertrend(&mut self, time: Seconds, out: &kestrel_chartkit::IndicatorOutput) {
+        let Some(trend) = out.extra.get("trend").copied() else {
+            return;
+        };
+        if !out.value.is_finite() {
+            return;
+        }
+        let flipped = self.last_marker != Some(trend);
+        self.last_marker = Some(trend);
+        let side = if trend > 0.0 { "bullish" } else { "bearish" };
+        if let Some(line) = self.lines.iter_mut().find(|l| l.label == side) {
+            if flipped && !line.points.is_empty() {
+                line.breaks.push(line.points.len());
+            }
+            line.points.push((time, out.value));
+        }
+    }
+
+    /// ZigZag: nur Eckpunkte als Stützstellen. Eine neue Richtung ist ein neuer Eckpunkt,
+    /// ein anderer Preis bei gleicher Richtung verschiebt den letzten. Der Zeitpunkt ist
+    /// die Kerze des Eckpunkts, `depth` Kerzen vor der meldenden.
+    fn push_zigzag(&mut self, out: &kestrel_chartkit::IndicatorOutput) {
+        let direction = out.extra.get("direction").copied().unwrap_or(0.0);
+        if direction == 0.0 || !out.value.is_finite() {
+            return;
+        }
+        let Some(&time) = self.recent_times.front() else {
+            return;
+        };
+        let Some(line) = self.lines.iter_mut().find(|l| l.label == "value") else {
+            return;
+        };
+        let new_leg = self.last_marker != Some(direction);
+        self.last_marker = Some(direction);
+        match line.points.last_mut() {
+            Some(last) if !new_leg => {
+                if last.1 != out.value {
+                    *last = (time, out.value);
+                }
+            }
+            _ => line.points.push((time, out.value)),
+        }
+    }
+}
+
+/// `depth` des ZigZag aus den Parametern der Instanz; Chartkits Voreinstellung 12, Minimum 2.
+fn zigzag_depth(params: &HashMap<String, f64>) -> usize {
+    params.get("depth").map_or(12.0, |d| *d).max(2.0) as usize
 }
 
 impl std::fmt::Debug for IndicatorSeries {
@@ -543,5 +718,98 @@ mod tests {
             .find(|e| e.name == "bollinger")
             .expect("bollinger");
         assert_eq!(bb.placement, "overlay");
+    }
+
+    #[test]
+    fn the_hist_line_is_a_histogram_and_the_unknown_stays_a_line() {
+        assert_eq!(line_kind_for("macd", "hist"), LineKind::Histogram);
+        assert_eq!(line_kind_for("macd", "signal"), LineKind::Line);
+        assert_eq!(line_kind_for("parabolic_sar", "value"), LineKind::Dots);
+        assert_eq!(line_kind_for("zigzag", "value"), LineKind::Pivots);
+        assert_eq!(line_kind_for("gibtsnicht", "value"), LineKind::Line);
+
+        let mut series = IndicatorSeries::new("macd", HashMap::new()).unwrap();
+        series.feed(&candles(120));
+        let hist = series.lines().find(|l| l.label == "hist").expect("hist");
+        assert_eq!(hist.kind, LineKind::Histogram);
+    }
+
+    #[test]
+    fn reference_levels_follow_the_parameters_of_the_instance() {
+        let rsi = IndicatorSeries::new("rsi", HashMap::new()).unwrap();
+        assert_eq!(
+            rsi.reference_levels(),
+            vec![30.0, 70.0],
+            "Chartkit-Vorgaben"
+        );
+
+        let params = HashMap::from([("overbought".to_string(), 80.0)]);
+        let tuned = IndicatorSeries::new("rsi", params).unwrap();
+        assert_eq!(tuned.reference_levels(), vec![30.0, 80.0]);
+
+        let macd = IndicatorSeries::new("macd", HashMap::new()).unwrap();
+        assert_eq!(macd.reference_levels(), vec![0.0], "Mittellinie des MACD");
+
+        let sma = IndicatorSeries::new("sma", HashMap::new()).unwrap();
+        assert!(sma.reference_levels().is_empty());
+    }
+
+    #[test]
+    fn supertrend_keeps_only_the_active_side_and_breaks_at_flips() {
+        let mut series = IndicatorSeries::new("supertrend", HashMap::new()).unwrap();
+        let all = candles(400);
+        series.feed(&all);
+
+        let bullish = series
+            .lines()
+            .find(|l| l.label == "bullish")
+            .expect("bullish");
+        let bearish = series
+            .lines()
+            .find(|l| l.label == "bearish")
+            .expect("bearish");
+        assert!(!bullish.points.is_empty() && !bearish.points.is_empty());
+        assert!(
+            !bullish.breaks.is_empty() || !bearish.breaks.is_empty(),
+            "400 Kerzen enthalten Trendwechsel"
+        );
+        let bull_times: std::collections::HashSet<_> = bullish.points.iter().map(|p| p.0).collect();
+        assert!(
+            bearish.points.iter().all(|p| !bull_times.contains(&p.0)),
+            "je Kerze genau eine Seite"
+        );
+        // Innerhalb eines Pfads folgen die Punkte lückenlos auf aufeinanderfolgenden Kerzen.
+        let index_of = |t: Seconds| all.iter().position(|c| c.time == t).unwrap();
+        for line in [bullish, bearish] {
+            for (i, pair) in line.points.windows(2).enumerate() {
+                let adjacent = index_of(pair[1].0) == index_of(pair[0].0) + 1;
+                assert_eq!(adjacent, !line.breaks.contains(&(i + 1)));
+            }
+        }
+    }
+
+    #[test]
+    fn zigzag_has_only_pivots_as_vertices_at_the_pivot_bar() {
+        let all = candles(400);
+        let mut series = IndicatorSeries::new("zigzag", HashMap::new()).unwrap();
+        series.feed(&all);
+        let line = series.lines().next().expect("value");
+        assert_eq!(line.kind, LineKind::Pivots);
+        assert!(
+            line.points.len() >= 3 && line.points.len() < 60,
+            "{}",
+            line.points.len()
+        );
+        for (time, price) in &line.points {
+            let c = all
+                .iter()
+                .find(|c| c.time == *time)
+                .expect("Eckpunkt liegt auf einer Kerze");
+            assert!(
+                *price == c.h || *price == c.l,
+                "der Eckpunkt ist das Hoch oder Tief seiner Kerze"
+            );
+        }
+        assert!(line.points.windows(2).all(|w| w[0].0 < w[1].0));
     }
 }
