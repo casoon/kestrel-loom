@@ -1325,6 +1325,8 @@ impl WasmChart {
             self.state
                 .viewport
                 .apply_price_scale(start_y, y, initial_price_range);
+            // Von Hand skaliert: die Auto-Skalierung zöge es sonst im nächsten Frame zurück.
+            self.state.viewport.price_locked = true;
             self.state.mark_dirty();
         }
 
@@ -1340,31 +1342,13 @@ impl WasmChart {
         Ok(())
     }
 
-    /// Reset price scale to auto-fit data (double-click)
+    /// Reset price scale to auto-fit data (double-click): löst die Sperre und
+    /// schaltet damit die Auto-Skalierung auf den sichtbaren Ausschnitt wieder ein.
     #[wasm_bindgen(js_name = resetPriceScale)]
     pub fn reset_price_scale(&mut self) -> Result<(), JsValue> {
-        // Re-fit to current candle data
-        if !self.state.candles().is_empty() {
-            let visible_candles = self.state.visible_candles();
-            if !visible_candles.is_empty() {
-                let mut min_price = f64::MAX;
-                let mut max_price = f64::MIN;
-
-                for candle in visible_candles {
-                    min_price = min_price.min(candle.l);
-                    max_price = max_price.max(candle.h);
-                }
-
-                // Add 5% padding
-                let range = max_price - min_price;
-                let padding = range * 0.05;
-
-                self.state.viewport.price.min = min_price - padding;
-                self.state.viewport.price.max = max_price + padding;
-                self.state.mark_dirty();
-            }
-        }
-
+        self.state.viewport.price_locked = false;
+        self.state.fit_price_to_visible();
+        self.state.mark_dirty();
         Ok(())
     }
 

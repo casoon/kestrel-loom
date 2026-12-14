@@ -53,6 +53,10 @@ resetPriceScale()  resetTimeScale()  timeToX(time)  xToTime(x)`}
   `crosshair`, `unchanged`, as hex strings (`#rrggbb` or `#rrggbbaa`). Fields you leave out stay
   as they are; `theme(isDark)` restores the built-in colors. The same object can be passed to
   `createChart` as `palette`.
+
+  While `priceLocked()` is `false`, the price range follows the candles in view on every frame:
+  zooming, panning and the scrollbar rescale it. Dragging the chart vertically or scaling the
+  price axis locks it; a double click or `resetPriceScale()` unlocks it again.
 </ApiEntry>
 
 <ApiEntry

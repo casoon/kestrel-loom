@@ -202,8 +202,9 @@ pub fn scene_from_indicator_panes(
 
 /// Zeichnet einen vollständigen Frame.
 ///
-/// Verändert `state` nur vorübergehend (die Viewport-Höhe wird für die
-/// Panes angepasst und danach zurückgesetzt) und markiert ihn am Ende als sauber.
+/// Passt den Preisbereich an den Ausschnitt an, solange er nicht gesperrt ist
+/// ([`ChartState::fit_price_to_visible`]), setzt `pane_inset` und markiert den
+/// Zustand am Ende als sauber.
 pub fn render_chart(state: &mut ChartState, extras: &RenderExtras, renderer: &mut dyn Renderer) {
     let RenderExtras {
         indicator_panes,
@@ -216,6 +217,9 @@ pub fn render_chart(state: &mut ChartState, extras: &RenderExtras, renderer: &mu
     if !state.is_dirty() {
         return;
     }
+
+    // Auto-Skalierung vor allem, was Preise abbildet; bei gesperrter Skala ein No-op.
+    state.fit_price_to_visible();
 
     renderer.begin_frame();
 
