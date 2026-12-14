@@ -1,0 +1,663 @@
+---
+import { Callout, Demo } from '@casoon/pages-theme/components';
+import Base from '@casoon/pages-theme/layouts/Base.astro';
+import { url } from '@casoon/pages-theme/url';
+
+interface Props {
+  lang: 'en' | 'de';
+}
+const { lang } = Astro.props;
+const alternates = [
+  { lang: 'en' as const, href: url('demo/') },
+  { lang: 'de' as const, href: url('de/demo/') },
+];
+
+// Strings of the status messages and the generated lists live in public/demo/start.js,
+// which picks its language from <html lang>.
+const T = {
+  en: {
+    title: 'Demo',
+    description:
+      'kestrel-loom running in this page: the WASM build and the JavaScript wrapper from the repository, with the indicator catalogue of kestrel-chartkit, drawing tools and synthetic bars.',
+    h1: 'A trading chart, running in this page.',
+    intro1: [
+      'The WebAssembly package and ',
+      ' from the repository, built for this page and loaded from it. Every indicator in the panel comes from ',
+      ' and is fed bar by bar; nothing is fetched from anywhere else.',
+    ],
+    intro2:
+      'The bars are synthetic: a seeded random walk per timeframe, the same on every load. After every 200 bars comes a 49-hour trading pause; on this axis it takes one bar of width, not a gap.',
+    stageTitle: 'kestrel-loom with kestrel-chartkit',
+    stageLead:
+      'Pinch or ⌘/Ctrl with the mouse wheel zooms, dragging and sideways swiping pan, a double click resets. Pick a drawing tool, then click on the chart.',
+    stageLabel: 'Interactive chart',
+    toolbar: 'Chart',
+    timeframe: 'Timeframe',
+    chartType: 'Chart type',
+    drawingTool: 'Drawing tool',
+    drawings: 'Drawings',
+    undo: ['Undo', 'Undo the last drawing change'],
+    redo: ['Redo', 'Redo'],
+    clear: ['Clear', 'Remove all drawings'],
+    fit: ['Fit', 'Fit all bars and release the price scale'],
+    canvas: 'Candlestick chart of synthetic bars with indicators, drawn by kestrel-loom',
+    panel: 'Chart settings',
+    presetsH: 'Presets',
+    onChart: 'On the chart',
+    noIndicators: 'No indicators yet. Pick a preset or one from the library.',
+    view: 'View',
+    library: 'Library',
+    searchPlaceholder: 'Search name or description',
+    searchLabel: 'Search indicators',
+    noJs: 'JavaScript is off, so the chart cannot run. Everything else on this site works without it.',
+    styles: {
+      candlestick: 'Candles', hollow: 'Hollow', ohlc: 'OHLC', heikinashi: 'Heikin Ashi',
+      line: 'Line', area: 'Area', 'renko:0.5': 'Renko',
+    },
+    tools: {
+      cursor: ['Cursor', 'Pan and zoom'],
+      trend: ['Trend', 'Trend line: click twice'],
+      hline: ['H-line', 'Horizontal line: click once'],
+      vline: ['V-line', 'Vertical line: click once'],
+      fib: ['Fib', 'Fibonacci retracement: click twice'],
+      rect: ['Box', 'Rectangle: click twice'],
+      text: ['Text', 'Text label: click once'],
+    },
+    presets: {
+      trend: ['Trend', 'EMA 20 and 50, Supertrend, MACD'],
+      momentum: ['Momentum', 'RSI, Stochastic'],
+      volatility: ['Volatility', 'Bollinger and Keltner bands, ATR'],
+      structure: ['Structure', 'Donchian channel and a volume profile, with its artifacts drawn'],
+    },
+    toggles: {
+      volume: 'Volume', scrollbar: 'Time scrollbar', log: 'Log scale', lock: 'Lock price scale',
+      artifacts: 'Indicator artifacts', magnet: 'Magnet for drawings',
+    },
+    noteTitle: 'What runs here',
+    note: [
+      'The page loads ',
+      ', built by ',
+      ' from ',
+      ' in the same workflow that builds this site, and the wrapper ',
+      ' unchanged. The library is ',
+      ': family, description, placement and the numeric parameters of every indicator the build knows. Overlays share the price scale, oscillators get a pane of their own. The chart follows the site\u2019s light or dark theme.',
+    ],
+    alphaTitle: 'Alpha',
+    alpha:
+      'The API is not stable yet. Kinetic glide, two-finger pinch and the scrollbar cursor are covered by tests through the façade, but have not been re-checked on real hardware.',
+  },
+  de: {
+    title: 'Demo',
+    description:
+      'kestrel-loom läuft in dieser Seite: der WASM-Build und der JavaScript-Wrapper aus dem Repository, dazu der Indikatorkatalog von kestrel-chartkit, Zeichenwerkzeuge und synthetische Bars.',
+    h1: 'Ein Trading-Chart, der in dieser Seite läuft.',
+    intro1: [
+      'Das WebAssembly-Paket und ',
+      ' aus dem Repository, für diese Seite gebaut und von ihr geladen. Jeder Indikator im Panel stammt aus ',
+      ' und wird Bar für Bar gefüttert; von anderswo wird nichts geladen.',
+    ],
+    intro2:
+      'Die Bars sind synthetisch: ein Random Walk mit festem Seed je Zeitrahmen, bei jedem Laden gleich. Nach je 200 Bars folgt eine Handelspause von 49 Stunden; auf dieser Achse kostet sie die Breite einer Bar, keine Lücke.',
+    stageTitle: 'kestrel-loom mit kestrel-chartkit',
+    stageLead:
+      'Pinch oder ⌘/Strg plus Mausrad zoomt, Ziehen und seitliches Wischen verschiebt, ein Doppelklick setzt zurück. Zeichenwerkzeug wählen, dann in den Chart klicken.',
+    stageLabel: 'Interaktiver Chart',
+    toolbar: 'Chart',
+    timeframe: 'Zeitrahmen',
+    chartType: 'Charttyp',
+    drawingTool: 'Zeichenwerkzeug',
+    drawings: 'Zeichnungen',
+    undo: ['Undo', 'Letzte Zeichenänderung rückgängig machen'],
+    redo: ['Redo', 'Wiederherstellen'],
+    clear: ['Leeren', 'Alle Zeichnungen entfernen'],
+    fit: ['Anpassen', 'Alle Bars einpassen und die Preisskala freigeben'],
+    canvas: 'Candlestick-Chart mit synthetischen Bars und Indikatoren, gezeichnet von kestrel-loom',
+    panel: 'Chart-Einstellungen',
+    presetsH: 'Presets',
+    onChart: 'Im Chart',
+    noIndicators: 'Noch keine Indikatoren. Ein Preset oder einen Indikator aus der Bibliothek wählen.',
+    view: 'Ansicht',
+    library: 'Bibliothek',
+    searchPlaceholder: 'Name oder Beschreibung suchen',
+    searchLabel: 'Indikatoren suchen',
+    noJs: 'JavaScript ist aus, deshalb kann der Chart nicht laufen. Alles andere auf dieser Seite funktioniert ohne.',
+    styles: {
+      candlestick: 'Kerzen', hollow: 'Hohl', ohlc: 'OHLC', heikinashi: 'Heikin Ashi',
+      line: 'Linie', area: 'Fläche', 'renko:0.5': 'Renko',
+    },
+    tools: {
+      cursor: ['Cursor', 'Verschieben und Zoomen'],
+      trend: ['Trend', 'Trendlinie: zweimal klicken'],
+      hline: ['H-Linie', 'Horizontale Linie: einmal klicken'],
+      vline: ['V-Linie', 'Vertikale Linie: einmal klicken'],
+      fib: ['Fib', 'Fibonacci-Retracement: zweimal klicken'],
+      rect: ['Box', 'Rechteck: zweimal klicken'],
+      text: ['Text', 'Textlabel: einmal klicken'],
+    },
+    presets: {
+      trend: ['Trend', 'EMA 20 und 50, Supertrend, MACD'],
+      momentum: ['Momentum', 'RSI, Stochastik'],
+      volatility: ['Volatilität', 'Bollinger- und Keltner-Bänder, ATR'],
+      structure: ['Struktur', 'Donchian-Kanal und ein Volumenprofil, mit gezeichneten Artefakten'],
+    },
+    toggles: {
+      volume: 'Volumen', scrollbar: 'Zeit-Scrollbar', log: 'Log-Skala', lock: 'Preisskala sperren',
+      artifacts: 'Indikator-Artefakte', magnet: 'Magnet für Zeichnungen',
+    },
+    noteTitle: 'Was hier läuft',
+    note: [
+      'Die Seite lädt ',
+      ', gebaut von ',
+      ' aus ',
+      ' im selben Workflow, der diese Seite baut, und den Wrapper ',
+      ' unverändert. Die Bibliothek ist ',
+      ': Familie, Beschreibung, Platzierung und die numerischen Parameter jedes Indikators, den der Build kennt. Overlays teilen sich die Preisskala, Oszillatoren bekommen ein eigenes Pane. Der Chart folgt dem hellen oder dunklen Theme der Seite.',
+    ],
+    alphaTitle: 'Alpha',
+    alpha:
+      'Die API ist noch nicht stabil. Kinetischer Nachlauf, Zwei-Finger-Pinch und der Scrollbar-Cursor sind über die Fassade getestet, aber noch nicht auf echter Hardware nachgeprüft.',
+  },
+}[lang];
+
+const timeframes = ['1m', '5m', '15m', '1h'];
+const styles = Object.entries(T.styles);
+const tools = Object.entries(T.tools).map(([v, [l, h]]) => [v, l, h]);
+const presets = Object.entries(T.presets).map(([v, [l, h]]) => [v, l, h]);
+const toggles = [
+  ['volume', false],
+  ['scrollbar', true],
+  ['log', false],
+  ['lock', false],
+  ['artifacts', false],
+  ['magnet', false],
+] as const;
+---
+
+<Base
+  lang={lang}
+  alternates={alternates}
+  title={T.title}
+  description={T.description}
+>
+  <section class="intro">
+    <h1>{T.h1}</h1>
+    <p>
+      {T.intro1[0]}<code>js/kestrel-loom.js</code>{T.intro1[1]}<code>kestrel-chartkit</code>{T.intro1[2]}
+    </p>
+    <p class="quiet">{T.intro2}</p>
+  </section>
+
+  <div class="stagewrap">
+    <Demo title={T.stageTitle} lead={T.stageLead} label={T.stageLabel}>
+      <div class="workspace" id="demo-workspace" data-ready="false">
+        <div class="bar" role="toolbar" aria-label={T.toolbar}>
+          <div class="quote" aria-live="polite">
+            <strong>LOOM/DEMO</strong>
+            <span id="demo-last">—</span>
+            <span id="demo-change" class="change">—</span>
+          </div>
+          <div class="seg" role="group" aria-label={T.timeframe}>
+            {
+              timeframes.map((value, i) => (
+                <button type="button" data-tf={value} aria-pressed={i === 1 ? 'true' : 'false'} disabled>
+                  {value}
+                </button>
+              ))
+            }
+          </div>
+          <div class="seg" role="group" aria-label={T.chartType}>
+            {
+              styles.map(([value, label], i) => (
+                <button type="button" data-style={value} aria-pressed={i === 0 ? 'true' : 'false'} disabled>
+                  {label}
+                </button>
+              ))
+            }
+          </div>
+          <div class="seg" role="group" aria-label={T.drawingTool}>
+            {
+              tools.map(([value, label, hint], i) => (
+                <button type="button" data-tool={value} title={hint} aria-pressed={i === 0 ? 'true' : 'false'} disabled>
+                  {label}
+                </button>
+              ))
+            }
+          </div>
+          <div class="seg" role="group" aria-label={T.drawings}>
+            <button type="button" id="demo-undo" title={T.undo[1]} disabled>{T.undo[0]}</button>
+            <button type="button" id="demo-redo" title={T.redo[1]} disabled>{T.redo[0]}</button>
+            <button type="button" id="demo-clear-tools" title={T.clear[1]} disabled>{T.clear[0]}</button>
+            <button type="button" id="demo-fit" title={T.fit[1]} disabled>{T.fit[0]}</button>
+          </div>
+        </div>
+
+        <div class="main">
+          <div class="chartbox">
+            <canvas id="demo-chart" role="img" aria-label={T.canvas}></canvas>
+            <div class="legend" id="demo-legend" aria-hidden="true"></div>
+            <p class="hint" id="demo-hint" hidden></p>
+          </div>
+
+          <aside class="panel" aria-label={T.panel}>
+            <section>
+              <h3>{T.presetsH}</h3>
+              <div class="presets">
+                {
+                  presets.map(([value, label, hint]) => (
+                    <button type="button" data-preset={value} title={hint} disabled>
+                      {label}
+                    </button>
+                  ))
+                }
+              </div>
+            </section>
+
+            <section>
+              <h3>{T.onChart} <span id="demo-active-count" class="count">0</span></h3>
+              <ul class="active" id="demo-active">
+                <li class="empty">{T.noIndicators}</li>
+              </ul>
+            </section>
+
+            <section>
+              <h3>{T.view}</h3>
+              <div class="toggles">
+                {
+                  toggles.map(([value, on]) => (
+                    <label class="toggle">
+                      <input type="checkbox" data-toggle={value} checked={on} disabled />
+                      <span>{T.toggles[value]}</span>
+                    </label>
+                  ))
+                }
+              </div>
+            </section>
+
+            <section class="library">
+              <h3>{T.library} <span id="demo-lib-count" class="count">0</span></h3>
+              <input
+                type="search"
+                id="demo-search"
+                placeholder={T.searchPlaceholder}
+                aria-label={T.searchLabel}
+                disabled
+              />
+              <div id="demo-library" class="families"></div>
+            </section>
+          </aside>
+        </div>
+
+        <p class="status" id="demo-status" role="status">{T.noJs}</p>
+      </div>
+
+      <!-- is:inline keeps the script inside the stage instead of hoisting it into
+           the head: a demo's own scripts belong there. -->
+      <script is:inline type="module" src={url('demo/start.js')}></script>
+    </Demo>
+  </div>
+
+  <div class="after">
+    <Callout type="note" title={T.noteTitle}>
+      <p>
+        {T.note[0]}<code>kestrel_loom_wasm_bg.wasm</code>{T.note[1]}<code>./build-wasm.sh</code>{T.note[2]}<code>crates/wasm</code>{T.note[3]}<code>js/kestrel-loom.js</code>{T.note[4]}<code>chart.indicators.catalog()</code>{T.note[5]}
+      </p>
+    </Callout>
+
+    <Callout type="caution" title={T.alphaTitle}>
+      <p>{T.alpha}</p>
+    </Callout>
+  </div>
+</Base>
+
+<style>
+  .intro,
+  .stagewrap,
+  .after {
+    max-width: var(--max);
+    margin: 0 auto;
+    padding: 0 24px;
+  }
+  .stagewrap {
+    max-width: var(--max-wide, 1440px);
+  }
+  .intro {
+    padding-top: 64px;
+    padding-bottom: 32px;
+    max-width: min(var(--max), 760px);
+  }
+  h1 {
+    margin: 0 0 16px;
+    color: var(--heading);
+    font-size: clamp(28px, 4vw, 40px);
+    letter-spacing: -0.02em;
+  }
+  .intro p {
+    margin: 0 0 12px;
+    font-size: 16.5px;
+  }
+  .quiet {
+    color: var(--muted);
+    font-size: 15px;
+  }
+  .after {
+    max-width: min(var(--max), 760px);
+    padding-top: 32px;
+    padding-bottom: 72px;
+  }
+
+  .workspace {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    font-size: 13.5px;
+  }
+
+  /* Toolbar */
+  .bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 12px;
+  }
+  .quote {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    margin-right: auto;
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+  .quote strong {
+    color: var(--heading);
+    letter-spacing: 0.06em;
+  }
+  .quote #demo-last {
+    color: var(--heading);
+    font-size: 15px;
+  }
+  .change.up {
+    color: #2e9e6a;
+  }
+  .change.down {
+    color: #d1494b;
+  }
+  .seg {
+    display: inline-flex;
+    overflow: hidden;
+    border: 1px solid var(--border-strong);
+    border-radius: 9px;
+  }
+  .seg button,
+  .presets button {
+    padding: 6px 10px;
+    border: 0;
+    background: var(--surface);
+    color: var(--ink, var(--heading));
+    font: inherit;
+    font-size: 13px;
+    cursor: pointer;
+  }
+  .seg button + button {
+    border-left: 1px solid var(--border);
+  }
+  .seg button[aria-pressed='true'] {
+    background: var(--accent-soft, var(--bg-sunken));
+    color: var(--accent);
+    font-weight: 600;
+  }
+  .seg button:hover:not(:disabled),
+  .presets button:hover:not(:disabled) {
+    color: var(--accent);
+  }
+  button:disabled,
+  input:disabled {
+    color: var(--muted);
+    cursor: not-allowed;
+  }
+
+  /* Chart and panel */
+  .main {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 300px;
+    gap: 12px;
+  }
+  @media (max-width: 900px) {
+    .main {
+      grid-template-columns: 1fr;
+    }
+  }
+  .chartbox {
+    position: relative;
+  }
+  canvas {
+    display: block;
+    width: 100%;
+    height: min(72vh, 640px);
+    min-height: 360px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    touch-action: none;
+  }
+  .workspace[data-tool-active='true'] canvas {
+    cursor: crosshair;
+  }
+  .legend {
+    position: absolute;
+    top: 6px;
+    left: 8px;
+    padding: 4px 8px;
+    border-radius: 6px;
+    background: color-mix(in srgb, var(--surface) 82%, transparent);
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    max-width: calc(100% - 90px);
+    font-family: var(--font-mono);
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+    color: var(--muted);
+    pointer-events: none;
+  }
+  .legend .ohlc b {
+    color: var(--heading);
+    font-weight: 500;
+  }
+  .legend .line i {
+    display: inline-block;
+    width: 10px;
+    height: 2px;
+    margin-right: 5px;
+    vertical-align: middle;
+  }
+  .hint {
+    position: absolute;
+    bottom: 34px;
+    left: 50%;
+    transform: translateX(-50%);
+    margin: 0;
+    padding: 5px 10px;
+    border-radius: 8px;
+    background: var(--surface);
+    border: 1px solid var(--border-strong);
+    color: var(--heading);
+    font-size: 12.5px;
+    pointer-events: none;
+  }
+
+  .panel {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    max-height: max(min(72vh, 640px), 360px);
+    overflow: auto;
+    padding: 12px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: var(--surface);
+  }
+  .panel h3 {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin: 0 0 8px;
+    color: var(--heading);
+    font-size: 11.5px;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+  }
+  .count {
+    padding: 0 6px;
+    border-radius: 99px;
+    background: var(--bg-sunken);
+    color: var(--muted);
+    font-size: 11px;
+    letter-spacing: 0;
+  }
+  .presets {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+  }
+  .presets button {
+    border: 1px solid var(--border-strong);
+    border-radius: 8px;
+  }
+  .active {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .active .empty {
+    color: var(--muted);
+  }
+  .active :global(.item) {
+    padding: 7px 8px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+  }
+  .active :global(.head) {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .active :global(.head strong) {
+    overflow: hidden;
+    min-width: 0;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--heading);
+    font-family: var(--font-mono);
+    font-weight: 500;
+  }
+  .active :global(.swatch) {
+    width: 10px;
+    height: 10px;
+    border-radius: 3px;
+  }
+  .active :global(.head button) {
+    margin-left: auto;
+    padding: 0 6px;
+    border: 0;
+    background: none;
+    color: var(--muted);
+    font-size: 16px;
+    cursor: pointer;
+  }
+  .active :global(.head button:hover) {
+    color: var(--accent);
+  }
+  .active :global(.params) {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(76px, 1fr));
+    gap: 4px 8px;
+    margin-top: 6px;
+  }
+  .active :global(.params label) {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    color: var(--muted);
+    font-size: 11px;
+  }
+  .active :global(.params input),
+  .library input[type='search'] {
+    width: 100%;
+    padding: 4px 6px;
+    border: 1px solid var(--border-strong);
+    border-radius: 6px;
+    background: var(--bg);
+    color: var(--heading);
+    font: inherit;
+    font-size: 12.5px;
+  }
+  .library input[type='search'] {
+    padding: 6px 8px;
+    margin-bottom: 8px;
+  }
+  .toggles {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px 8px;
+  }
+  .toggle {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .families :global(details) {
+    border-bottom: 1px solid var(--border);
+  }
+  .families :global(summary) {
+    padding: 6px 0;
+    color: var(--heading);
+    cursor: pointer;
+  }
+  .families :global(summary .count) {
+    margin-left: 4px;
+  }
+  .families :global(ul) {
+    margin: 0 0 8px;
+    padding: 0;
+    list-style: none;
+  }
+  .families :global(li button) {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+    width: 100%;
+    padding: 4px 6px;
+    border: 0;
+    border-radius: 6px;
+    background: none;
+    color: var(--ink, var(--heading));
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+  .families :global(li button:hover) {
+    background: var(--bg-sunken);
+  }
+  .families :global(li button[aria-pressed='true']) {
+    color: var(--accent);
+  }
+  .families :global(li code) {
+    font-size: 12.5px;
+    background: none;
+    padding: 0;
+  }
+  .families :global(.where) {
+    margin-left: auto;
+    color: var(--muted);
+    font-size: 11px;
+  }
+
+  .status {
+    margin: 0;
+    color: var(--muted);
+    font-size: 13px;
+  }
+</style>
