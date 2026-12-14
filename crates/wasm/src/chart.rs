@@ -507,6 +507,22 @@ impl WasmChart {
         self.state.mark_dirty();
     }
 
+    /// Wechselt den Zeitrahmen (`"1m"`, `"5m"`, `"1h"`, …); danach die Kerzen dieses
+    /// Zeitrahmens mit `setCandles` setzen.
+    #[wasm_bindgen(js_name = setTimeframe)]
+    pub fn set_timeframe(&mut self, timeframe: &str) -> Result<(), JsValue> {
+        let tf =
+            Timeframe::from_str(timeframe).ok_or_else(|| JsValue::from_str("Invalid timeframe"))?;
+        self.state.set_timeframe(tf);
+        Ok(())
+    }
+
+    /// Der aktuelle Zeitrahmen, z. B. `"5m"`.
+    #[wasm_bindgen(js_name = getTimeframe)]
+    pub fn get_timeframe(&self) -> String {
+        self.state.timeframe.as_str().to_string()
+    }
+
     /// Query current log scale mode
     #[wasm_bindgen(js_name = isLogScale)]
     pub fn is_log_scale(&self) -> bool {
@@ -1180,6 +1196,15 @@ impl WasmChart {
     #[wasm_bindgen(js_name = availableIndicators)]
     pub fn available_indicators() -> String {
         serde_json::to_string(&kestrel_loom::core::IndicatorSeries::available())
+            .unwrap_or_else(|_| "[]".to_string())
+    }
+
+    /// Der Indikatorkatalog als JSON: `[{ name, family, description, placement,
+    /// params: [{ name, meaning, default, min, max, integer }] }]` — für Auswahllisten
+    /// mit Gruppen, Beschreibung und Parametern.
+    #[wasm_bindgen(js_name = indicatorCatalog)]
+    pub fn indicator_catalog() -> String {
+        serde_json::to_string(&kestrel_loom::core::indicator_catalog())
             .unwrap_or_else(|_| "[]".to_string())
     }
 

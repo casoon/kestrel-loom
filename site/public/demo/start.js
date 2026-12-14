@@ -3,13 +3,20 @@
 import { createChart } from './lib/js/kestrel-loom.js';
 
 const $ = (id) => document.getElementById(id);
+const all = (selector) => [...document.querySelectorAll(selector)];
 const status = $('demo-status');
 const canvas = $('demo-chart');
+const workspace = $('demo-workspace');
 
-// Deterministic candles, the same generator as demo/index.html in the repository:
-// every load shows the same chart.
-function candles(n, seed = 42) {
-  let s = seed >>> 0;
+// --- Synthetic bars ----------------------------------------------------------------
+
+const SECONDS = { '1m': 60, '5m': 300, '15m': 900, '1h': 3600 };
+
+// Deterministic candles per timeframe: every load shows the same chart. Start on a
+// round bar boundary, so the axis labels sit on whole minutes and hours.
+function candles(tf, n = 600) {
+  const step = SECONDS[tf];
+  let s = (0x9e3779b9 ^ step) >>> 0;
   const rnd = () => {
     s ^= s << 13;
     s >>>= 0;
@@ -18,27 +25,34 @@ function candles(n, seed = 42) {
     s >>>= 0;
     return s / 4294967296;
   };
+  const vol = 0.3 * Math.pow(step / 300, 0.35);
   const out = [];
   let price = 100;
-  let time = 1600000000; // Unix seconds
+  let drift = 0;
+  let time = Math.floor(1700000000 / 86400) * 86400; // a midnight, Unix seconds
   for (let i = 0; i < n; i++) {
+    // A slowly wandering drift gives trends and ranges instead of pure noise.
+    drift = drift * 0.96 + (rnd() - 0.5) * 0.04;
     const o = price;
-    const c = Math.max(1, o + (rnd() - 0.48) * 0.9);
+    const c = Math.max(1, o + (rnd() - 0.5 + drift) * vol * 2);
+    const wick = vol * (0.3 + rnd());
     out.push({
       time,
       o,
-      h: Math.max(o, c) + rnd() * 0.5,
-      l: Math.min(o, c) - rnd() * 0.5,
+      h: Math.max(o, c) + rnd() * wick,
+      l: Math.min(o, c) - rnd() * wick,
       c,
-      v: 100 + rnd() * 900,
+      v: Math.round(200 + rnd() * 800 + Math.abs(c - o) * 900),
     });
     price = c;
     // A 49-hour trading pause every 200 bars: the axis positions by bar index,
     // so the pause leaves no gap.
-    time += i > 0 && i % 200 === 0 ? 49 * 3600 : 300; // M5
+    time += i > 0 && i % 200 === 0 ? 49 * 3600 : step;
   }
   return out;
 }
+
+// --- Theme ---------------------------------------------------------------------------
 
 // The site's theme: an explicit choice on <html data-theme>, else the system setting.
 const media = window.matchMedia('(prefers-color-scheme: dark)');
@@ -46,71 +60,430 @@ const isDark = () => {
   const chosen = document.documentElement.dataset.theme;
   return chosen ? chosen === 'dark' : media.matches;
 };
+// The chart background follows the site's surface, the rest keeps the built-in theme.
+const palette = () => {
+  const bg = getComputedStyle(document.documentElement).getPropertyValue('--surface').trim();
+  return /^#[0-9a-f]{6}$/i.test(bg) ? { bg } : {};
+};
+
+// --- Presets -------------------------------------------------------------------------
+
+// The chart keeps one instance per indicator name, so a preset names each indicator once.
+const PRESETS = {
+  trend: { indicators: [['ema', { period: 20 }], ['sma', { period: 50 }], ['supertrend'], ['macd']] },
+  momentum: { indicators: [['rsi'], ['stochastic']] },
+  volatility: { indicators: [['bollinger'], ['keltner'], ['atr']] },
+  structure: { indicators: [['donchian'], ['extended_volume_profile']], artifacts: true },
+};
+
+const TOOL_HINTS = {
+  trend: ['Click the start of the trend line.', 'Click its end.'],
+  fib: ['Click the start of the swing.', 'Click its end.'],
+  rect: ['Click one corner.', 'Click the opposite corner.'],
+  hline: ['Click the price for the line.'],
+  vline: ['Click the bar for the line.'],
+  text: ['Click where the label goes.'],
+};
+
+const fmt = (v, digits = 2) => (Number.isFinite(v) ? v.toFixed(digits) : '—');
+const timeText = (t) =>
+  new Date(t * 1000).toISOString().replace('T', ' ').slice(0, 16) + ' UTC';
 
 try {
-  const chart = await createChart(canvas, { timeframe: '5m', dark: isDark() });
-  const data = candles(300);
-  chart.data.set(data);
-  chart.view.fit();
+  const chart = await createChart(canvas, { timeframe: '5m', dark: isDark(), palette: palette() });
+  chart.view.scrollbar(true);
+  chart.view.rightOffset(4);
 
-  const followTheme = () => chart.view.theme(isDark());
+  let tf = '5m';
+  let bars = [];
+  const loadBars = () => {
+    bars = candles(tf);
+    chart.view.timeframe(tf);
+    chart.data.set(bars);
+    chart.view.fit();
+    chart.view.priceLocked(false);
+    showQuote();
+  };
+
+  const followTheme = () => {
+    chart.view.theme(isDark());
+    chart.view.palette(palette());
+    renderActive();
+  };
   new MutationObserver(followTheme).observe(document.documentElement, {
     attributes: true,
     attributeFilter: ['data-theme'],
   });
   media.addEventListener('change', followTheme);
 
-  const all = chart.indicators.available();
-  const indicatorSelect = $('demo-indicator');
-  for (const name of all) {
-    const option = document.createElement('option');
-    option.value = name;
-    option.textContent = name;
-    indicatorSelect.appendChild(option);
-  }
+  // --- Quote and legend --------------------------------------------------------------
 
-  const added = [];
-  indicatorSelect.addEventListener('change', () => {
-    const name = indicatorSelect.value;
-    if (!name) return;
+  const showQuote = () => {
+    const last = bars.at(-1);
+    const prev = bars.at(-2) ?? last;
+    const change = ((last.c - prev.c) / prev.c) * 100;
+    $('demo-last').textContent = fmt(last.c);
+    const el = $('demo-change');
+    el.textContent = `${change >= 0 ? '+' : ''}${fmt(change)}%`;
+    el.className = `change ${change >= 0 ? 'up' : 'down'}`;
+  };
+
+  const legend = $('demo-legend');
+  let legendKey = '';
+  const updateLegend = () => {
+    let cross = null;
     try {
-      added.push(chart.indicators.add(name));
-      status.textContent = `Added ${name} — one of ${all.length} indicators in the catalogue.`;
+      const raw = chart.view.crosshair();
+      cross = raw ? (typeof raw === 'string' ? JSON.parse(raw) : raw) : null;
+    } catch {
+      cross = null;
+    }
+    const bar = cross?.ohlcv
+      ? { time: cross.time, o: cross.ohlcv.open, h: cross.ohlcv.high, l: cross.ohlcv.low, c: cross.ohlcv.close, v: cross.ohlcv.volume }
+      : bars.at(-1);
+    if (!bar) return;
+    const key = `${bar.time}|${activeKey}`;
+    if (key === legendKey) return;
+    legendKey = key;
+    const dir = bar.c >= bar.o ? 'up' : 'down';
+    // One entry per indicator: its name, then a swatch per line (the label on hover).
+    const lines = activeLines
+      .map(
+        (ind) =>
+          `<span class="line">${ind.lines.map((l) => `<i style="background:${l.color}" title="${l.label}"></i>`).join('')}${ind.indicatorId}</span>`,
+      )
+      .join(' · ');
+    legend.innerHTML =
+      `<span class="ohlc">${timeText(bar.time)} · O <b>${fmt(bar.o)}</b> H <b>${fmt(bar.h)}</b> ` +
+      `L <b>${fmt(bar.l)}</b> C <b class="change ${dir}">${fmt(bar.c)}</b> V <b>${Math.round(bar.v ?? 0)}</b></span>` +
+      (lines ? `<span>${lines}</span>` : '');
+  };
+  canvas.addEventListener('mousemove', updateLegend);
+  canvas.addEventListener('mouseleave', () => {
+    legendKey = '';
+    updateLegend();
+  });
+
+  // --- Indicators --------------------------------------------------------------------
+
+  const catalog = chart.indicators.catalog();
+  const byName = new Map(catalog.map((e) => [e.name, e]));
+  const active = new Map(); // name -> params actually used
+  let activeLines = [];
+  let activeKey = '';
+
+  const addIndicator = (name, params = {}) => {
+    const entry = byName.get(name);
+    if (!entry) return false;
+    try {
+      chart.indicators.add(name, params);
+      active.set(name, { ...Object.fromEntries(entry.params.map((p) => [p.name, p.default])), ...params });
+      return true;
     } catch (err) {
       status.textContent = `indicators.add("${name}") was rejected: ${err}`;
+      return false;
     }
-    indicatorSelect.value = '';
-  });
+  };
+  const removeIndicator = (name) => {
+    chart.indicators.remove(name);
+    active.delete(name);
+  };
 
-  $('demo-clear').addEventListener('click', () => {
-    for (const pane of added.splice(0)) chart.indicators.remove(pane);
-    status.textContent = 'Indicators removed.';
-  });
+  const renderActive = () => {
+    activeLines = chart.indicators.lines();
+    activeKey = activeLines.map((l) => l.indicatorId + l.lines.map((x) => x.color).join()).join('|');
+    legendKey = '';
+    updateLegend();
 
-  const styleSelect = $('demo-style');
-  styleSelect.addEventListener('change', () => {
-    try {
-      chart.style.set(styleSelect.value);
-      status.textContent = `Chart type: ${styleSelect.selectedOptions[0].textContent}.`;
-    } catch (err) {
-      status.textContent = `style.set("${styleSelect.value}") was rejected: ${err}`;
+    const list = $('demo-active');
+    $('demo-active-count').textContent = String(active.size);
+    list.replaceChildren();
+    if (active.size === 0) {
+      const li = document.createElement('li');
+      li.className = 'empty';
+      li.textContent = 'No indicators yet. Pick a preset or one from the library.';
+      list.append(li);
     }
-  });
+    for (const [name, params] of active) {
+      const entry = byName.get(name);
+      const lines = activeLines.find((l) => l.indicatorId === name)?.lines ?? [];
+      const li = document.createElement('li');
+      li.className = 'item';
+      li.title = entry.description;
+      const head = document.createElement('div');
+      head.className = 'head';
+      for (const line of lines.slice(0, 4)) {
+        const sw = document.createElement('span');
+        sw.className = 'swatch';
+        sw.style.background = line.color;
+        sw.title = line.label;
+        head.append(sw);
+      }
+      const label = document.createElement('strong');
+      label.textContent = name;
+      const where = document.createElement('span');
+      where.className = 'count';
+      where.textContent = entry.placement === 'overlay' ? 'overlay' : 'pane';
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.textContent = '×';
+      remove.setAttribute('aria-label', `Remove ${name}`);
+      remove.addEventListener('click', () => {
+        removeIndicator(name);
+        refresh();
+      });
+      head.append(label, where, remove);
+      li.append(head);
 
-  const artifacts = $('demo-artifacts');
-  artifacts.addEventListener('change', () => {
-    chart.indicators.artifacts(artifacts.checked);
-    status.textContent = artifacts.checked
-      ? 'Artifacts on — visible for indicators that report some, e.g. extended_volume_profile.'
-      : 'Artifacts off.';
-  });
+      if (entry.params.length) {
+        const box = document.createElement('div');
+        box.className = 'params';
+        for (const p of entry.params.slice(0, 6)) {
+          const lab = document.createElement('label');
+          lab.title = p.meaning;
+          const input = document.createElement('input');
+          input.type = 'number';
+          input.min = String(p.min);
+          input.max = String(Math.min(p.max, 100000));
+          input.step = p.integer ? '1' : 'any';
+          input.value = String(params[p.name] ?? p.default);
+          input.addEventListener('change', () => {
+            const value = Number(input.value);
+            if (!Number.isFinite(value)) return;
+            // Changed parameters mean a new instance: the chart replaces it by name.
+            if (addIndicator(name, { ...params, [p.name]: value })) {
+              status.textContent = `${name}: ${p.name} = ${value}.`;
+            }
+            refresh();
+          });
+          lab.append(p.name, input);
+          box.append(lab);
+        }
+        li.append(box);
+      }
+      list.append(li);
+    }
+    for (const button of all('#demo-library button[data-name]')) {
+      button.setAttribute('aria-pressed', active.has(button.dataset.name) ? 'true' : 'false');
+    }
+  };
+  const refresh = () => renderActive();
 
-  $('demo-fit').addEventListener('click', () => chart.view.fit());
-
-  for (const id of ['demo-style', 'demo-indicator', 'demo-artifacts', 'demo-fit', 'demo-clear']) {
-    $(id).disabled = false;
+  // Library grouped by chartkit's families.
+  const library = $('demo-library');
+  const families = new Map();
+  for (const entry of catalog) {
+    if (!families.has(entry.family)) families.set(entry.family, []);
+    families.get(entry.family).push(entry);
   }
-  status.textContent = `Running: ${data.length} bars, ${all.length} indicators available.`;
+  for (const [family, entries] of families) {
+    const details = document.createElement('details');
+    const summary = document.createElement('summary');
+    summary.textContent = family;
+    const count = document.createElement('span');
+    count.className = 'count';
+    count.textContent = String(entries.length);
+    summary.append(count);
+    const ul = document.createElement('ul');
+    for (const entry of entries) {
+      const li = document.createElement('li');
+      li.dataset.search = `${entry.name} ${entry.description}`.toLowerCase();
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.dataset.name = entry.name;
+      button.title = entry.description;
+      button.setAttribute('aria-pressed', 'false');
+      const code = document.createElement('code');
+      code.textContent = entry.name;
+      const where = document.createElement('span');
+      where.className = 'where';
+      where.textContent = entry.placement;
+      button.append(code, where);
+      button.addEventListener('click', () => {
+        if (active.has(entry.name)) {
+          removeIndicator(entry.name);
+          status.textContent = `Removed ${entry.name}.`;
+        } else if (addIndicator(entry.name)) {
+          status.textContent = `${entry.name}: ${entry.description}`;
+        }
+        refresh();
+      });
+      li.append(button);
+      ul.append(li);
+    }
+    details.append(summary, ul);
+    library.append(details);
+  }
+  $('demo-lib-count').textContent = String(catalog.length);
+  library.querySelector('details')?.setAttribute('open', '');
+
+  $('demo-search').addEventListener('input', (e) => {
+    const q = e.target.value.trim().toLowerCase();
+    for (const details of library.querySelectorAll('details')) {
+      let hits = 0;
+      for (const li of details.querySelectorAll('li')) {
+        const show = !q || li.dataset.search.includes(q);
+        li.hidden = !show;
+        if (show) hits++;
+      }
+      details.hidden = hits === 0;
+      if (q) details.open = hits > 0;
+    }
+  });
+
+  for (const button of all('[data-preset]')) {
+    button.addEventListener('click', () => {
+      const preset = PRESETS[button.dataset.preset];
+      for (const name of [...active.keys()]) removeIndicator(name);
+      const added = preset.indicators.filter(([name, params]) => addIndicator(name, params)).map(([n]) => n);
+      if (preset.artifacts !== undefined) setToggle('artifacts', preset.artifacts);
+      status.textContent = `Preset ${button.textContent.trim()}: ${added.join(', ')}.`;
+      refresh();
+    });
+  }
+
+  // --- View switches -----------------------------------------------------------------
+
+  const toggleActions = {
+    volume: (on) => chart.view.volume(on),
+    scrollbar: (on) => chart.view.scrollbar(on),
+    log: (on) => chart.view.logScale(on),
+    lock: (on) => chart.view.priceLocked(on),
+    artifacts: (on) => chart.indicators.artifacts(on),
+    magnet: (on) => chart.tools.magnet(on ? 'strong' : 'off'),
+  };
+  const toggleInput = (name) => document.querySelector(`[data-toggle="${name}"]`);
+  const setToggle = (name, on) => {
+    toggleInput(name).checked = on;
+    toggleActions[name](on);
+  };
+  for (const [name, action] of Object.entries(toggleActions)) {
+    toggleInput(name).addEventListener('change', (e) => action(e.target.checked));
+  }
+
+  // --- Timeframe and chart type ------------------------------------------------------
+
+  const press = (selector, button) => {
+    for (const b of all(selector)) b.setAttribute('aria-pressed', b === button ? 'true' : 'false');
+  };
+  for (const button of all('[data-tf]')) {
+    button.addEventListener('click', () => {
+      tf = button.dataset.tf;
+      press('[data-tf]', button);
+      // A new series: indicators restart on it with the same parameters.
+      const keep = [...active];
+      for (const [name] of keep) removeIndicator(name);
+      chart.tools.clear();
+      loadBars();
+      for (const [name, params] of keep) addIndicator(name, params);
+      status.textContent = `${bars.length} synthetic ${tf} bars.`;
+      refresh();
+    });
+  }
+  for (const button of all('[data-style]')) {
+    button.addEventListener('click', () => {
+      try {
+        chart.style.set(button.dataset.style);
+        press('[data-style]', button);
+        status.textContent = `Chart type: ${button.textContent.trim()}.`;
+      } catch (err) {
+        status.textContent = `style.set("${button.dataset.style}") was rejected: ${err}`;
+      }
+    });
+  }
+
+  // --- Drawing tools -----------------------------------------------------------------
+
+  let tool = 'cursor';
+  let anchor = null;
+  let toolSeq = 0;
+  const hint = $('demo-hint');
+  const setHint = (text) => {
+    hint.hidden = !text;
+    hint.textContent = text ?? '';
+  };
+  const setTool = (name) => {
+    tool = name;
+    anchor = null;
+    workspace.dataset.toolActive = String(name !== 'cursor');
+    press('[data-tool]', document.querySelector(`[data-tool="${name}"]`));
+    setHint(TOOL_HINTS[name]?.[0]);
+  };
+  for (const button of all('[data-tool]')) {
+    button.addEventListener('click', () => setTool(button.dataset.tool));
+  }
+
+  // The point under the pointer, as the chart reads it: its crosshair follows every
+  // mouse move, so its time and price are exactly where the click lands.
+  const pointAt = () => {
+    const raw = chart.view.crosshair();
+    const cross = raw ? (typeof raw === 'string' ? JSON.parse(raw) : raw) : null;
+    if (!cross) return null;
+    let { time, price } = cross;
+    if (toggleInput('magnet').checked) {
+      const snapped = chart.tools.snap(time, price);
+      const s = typeof snapped === 'string' ? JSON.parse(snapped) : snapped;
+      if (s) ({ time, price } = s);
+    }
+    return { time, price };
+  };
+
+  // Capture phase on the chart box: a click while a tool is armed places it and does
+  // not reach the chart's own pan handling.
+  canvas.parentElement.addEventListener(
+    'mousedown',
+    (e) => {
+      if (tool === 'cursor' || e.button !== 0) return;
+      e.stopPropagation();
+      e.preventDefault();
+      const point = pointAt();
+      if (!point) return;
+      const id = `${tool}-${++toolSeq}`;
+      const twoClicks = ['trend', 'fib', 'rect'].includes(tool);
+      if (twoClicks && !anchor) {
+        anchor = point;
+        setHint(TOOL_HINTS[tool][1]);
+        return;
+      }
+      if (tool === 'trend') chart.tools.trendLine(id, anchor, point);
+      if (tool === 'fib') chart.tools.fibonacci(id, anchor, point);
+      if (tool === 'rect') chart.tools.rectangle(id, anchor, point);
+      if (tool === 'hline') chart.tools.horizontalLine(id, point.price);
+      if (tool === 'vline') chart.tools.verticalLine(id, point.time);
+      if (tool === 'text') {
+        const text = window.prompt('Label text', 'Note');
+        if (text) chart.tools.textLabel(id, point, text);
+      }
+      status.textContent = `Drawn: ${tool} at ${fmt(point.price)}.`;
+      setTool('cursor');
+    },
+    true,
+  );
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && tool !== 'cursor') setTool('cursor');
+  });
+
+  $('demo-undo').addEventListener('click', () => chart.tools.undo());
+  $('demo-redo').addEventListener('click', () => chart.tools.redo());
+  $('demo-clear-tools').addEventListener('click', () => {
+    chart.tools.clear();
+    status.textContent = 'Drawings removed.';
+  });
+  $('demo-fit').addEventListener('click', () => {
+    chart.view.fit();
+    chart.view.priceLocked(false);
+    setToggle('lock', false);
+  });
+
+  // --- Start -------------------------------------------------------------------------
+
+  loadBars();
+  for (const [name, params] of PRESETS.trend.indicators) addIndicator(name, params);
+  refresh();
+
+  for (const el of all('#demo-workspace button, #demo-workspace input')) el.disabled = false;
+  workspace.dataset.ready = 'true';
+  status.textContent = `Running: ${bars.length} bars, ${catalog.length} indicators in ${families.size} families from kestrel-chartkit.`;
 } catch (err) {
   status.textContent = `The chart could not start: ${err}`;
   console.error(err);

@@ -285,6 +285,8 @@ export async function createChart(canvas, options = {}) {
       // Eigene Farben zur Laufzeit; stellt `theme()` danach wieder auf Standard.
       palette: (colors) => chart.setPalette(JSON.stringify(colors)),
       info: () => parse(chart.getViewportInfo(), null),
+      /** Zeitrahmen lesen oder wechseln (`'1m'`, `'5m'`, `'1h'`, …); danach `data.set` mit seinen Kerzen. */
+      timeframe: (tf) => (tf === undefined ? chart.getTimeframe() : chart.setTimeframe(tf)),
       crosshair: () => chart.getCrosshairInfo(),
       logScale: (on) => (on === undefined ? chart.isLogScale() : chart.setLogScale(on)),
       priceLocked: (on) => (on === undefined ? chart.isPriceLocked() : chart.setPriceLocked(on)),
@@ -327,6 +329,11 @@ export async function createChart(canvas, options = {}) {
     indicators: {
       /** Namen aller Indikatoren aus `kestrel-chartkit`. */
       available: () => parse(WasmChart.availableIndicators(), []),
+      /**
+       * Katalog mit Familie, Beschreibung, Platz (`overlay`/`pane`) und Zahlenparametern
+       * (`{ name, meaning, default, min, max, integer }`) — für eigene Auswahllisten.
+       */
+      catalog: () => parse(WasmChart.indicatorCatalog(), []),
       /** Eigenes Pane (`true`) oder Overlay auf dem Preis (`false`)? */
       hasOwnPane: (name) => WasmChart.indicatorHasOwnPane(name),
       /** Gibt die Pane-ID zurück; ein Overlay auf dem Preis liefert `''`. */

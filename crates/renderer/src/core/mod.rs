@@ -48,7 +48,10 @@ pub use footprint::{FootprintCandle, FootprintConfig, FootprintLevel, FootprintR
 pub use generator::{
     CandleGenerator, GeneratorConfig, MarketType, Scenario, Trend, VolatilityRegime,
 };
-pub use indicators::{placement_for, IndicatorLine, IndicatorPlacement, IndicatorSeries};
+pub use indicators::{
+    catalog as indicator_catalog, placement_for, CatalogEntry, CatalogParam, IndicatorLine,
+    IndicatorPlacement, IndicatorSeries,
+};
 pub use invalidation::{
     InvalidationLevel, InvalidationLevels, InvalidationMask, LayeredInvalidation, RenderLayer,
 };

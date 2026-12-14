@@ -10,7 +10,8 @@ A market that closes over the weekend leaves a 49-hour hole in a timestamp axis.
 positions bars by their index instead, so that pause takes exactly one bar of width. The
 [demo](../../../demo/) contains such a pause after bar 200.
 
-Axis ticks sit on calendar boundaries that actually have a bar. Hit testing — which bar is
+Axis ticks sit on calendar boundaries that actually have a bar: minutes and hours, days, weeks
+(starting Monday), months and years — the finest step whose labels still fit. Hit testing — which bar is
 under the pointer — is a direct lookup.
 
 ## Time on the outside

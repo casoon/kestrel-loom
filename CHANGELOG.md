@@ -11,9 +11,12 @@ This file was started after 0.1.0; the entries for 0.2.0 are drawn from the git 
 
 ### Added
 
+- **Indicators:** `indicators.catalog()` lists every indicator with its kestrel-chartkit family, description, placement (`overlay` or `pane`) and numeric parameters with default and range.
 - **Indicators:** `indicators.lines()` lists every line of each indicator with the color it is drawn in under the current theme.
+- **Pages:** the demo is a small workspace: timeframes, chart types, drawing tools, presets, the indicator library grouped by family with search and parameter fields, view switches and a legend with the values under the crosshair.
 - **Pages:** project site with a live demo and the documentation.
 - **Pages:** the footer links the matching CASOON service page.
+- **Time axis:** `view.timeframe(tf)` switches the bar duration at runtime; it used to be fixed when the chart was created.
 
 ### Changed
 
@@ -30,6 +33,7 @@ This file was started after 0.1.0; the entries for 0.2.0 are drawn from the git 
 - **Panes:** Williams %R is scaled to 0–100, the range kestrel-chartkit delivers; its line used to lie outside the pane.
 - **Panes:** the scale margin follows the value span instead of a fixed minimum span of 1, so oscillators with small values (such as MACD at low prices) no longer flatten to a line.
 - **Price scale:** `view.resetPriceScale()` releases a locked price axis; it used to refit once and leave the lock in place.
+- **Time axis:** a week step (from Monday) sits between days and months; several weeks of hourly bars used to get a single month label.
 
 ## [0.2.0] - 2026-11-22
 
