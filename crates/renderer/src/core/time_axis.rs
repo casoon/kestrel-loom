@@ -21,6 +21,8 @@ pub enum TickUnit {
     /// Sprung alle n Sekunden (Minuten- und Stundenstufen).
     Span(i64),
     Day,
+    /// Wochenbeginn, Montag 00:00 Ortszeit.
+    Week,
     Month,
     Year,
 }
@@ -36,6 +38,7 @@ const TICK_LADDER: &[TickUnit] = &[
     TickUnit::Span(6 * 3600),
     TickUnit::Span(12 * 3600),
     TickUnit::Day,
+    TickUnit::Week,
     TickUnit::Month,
     TickUnit::Year,
 ];
@@ -184,6 +187,8 @@ fn bucket(local: i64, unit: TickUnit) -> i64 {
     match unit {
         TickUnit::Span(secs) => local.div_euclid(secs),
         TickUnit::Day => local.div_euclid(86_400),
+        // Der 1. 1. 1970 war ein Donnerstag; drei Tage weiter beginnt die Woche montags.
+        TickUnit::Week => (local + 3 * 86_400).div_euclid(7 * 86_400),
         TickUnit::Month => match DateTime::from_timestamp(local, 0) {
             Some(dt) => dt.year() as i64 * 12 + dt.month() as i64,
             None => 0,
@@ -206,7 +211,7 @@ fn format_label(local: i64, unit: TickUnit, major: bool) -> String {
         // sonst stünde dort ein nichtssagendes "00:00".
         TickUnit::Span(_) if major => dt.format("%m-%d").to_string(),
         TickUnit::Span(_) => format!("{:02}:{:02}", dt.hour(), dt.minute()),
-        TickUnit::Day => dt.format("%m-%d").to_string(),
+        TickUnit::Day | TickUnit::Week => dt.format("%m-%d").to_string(),
         TickUnit::Month => dt.format("%Y-%m").to_string(),
         TickUnit::Year => dt.year().to_string(),
     }
@@ -245,6 +250,26 @@ mod tests {
     /// Tageswechsel — die Ticks, die auf jeder Stufe als `major` markiert sind.
     fn day_changes(ticks: &[AxisTick]) -> Vec<usize> {
         ticks.iter().filter(|t| t.major).map(|t| t.bar).collect()
+    }
+
+    /// Vier Wochen Stundenbars auf schmaler Achse: zu viele Tage für Tagesticks,
+    /// aber nicht nur ein Monatswechsel — die Wochenstufe dazwischen beschriftet
+    /// jeden Montag.
+    #[test]
+    fn weeks_of_hourly_bars_get_a_tick_each_monday() {
+        let times: Vec<i64> = (0..28 * 24).map(|i| FRIDAY_MIDNIGHT + i * H1).collect();
+        let index = index_of(&times, H1);
+
+        let ticks = axis_ticks(&index, all_bars(&index), 400.0, 0, 60.0);
+
+        // Erster Montag ist der 2026-09-14, drei Tage nach dem Freitag.
+        let mondays: Vec<usize> = (0..4).map(|w| (3 + 7 * w) * 24).collect();
+        assert_eq!(
+            ticks.iter().map(|t| t.bar).collect::<Vec<_>>(),
+            mondays,
+            "{ticks:?}"
+        );
+        assert_eq!(ticks[0].label, "09-14");
     }
 
     #[test]

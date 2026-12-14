@@ -72,6 +72,76 @@ pub fn placement_for(name: &str) -> IndicatorPlacement {
     }
 }
 
+/// Ein Eintrag des Indikatorkatalogs — für Auswahllisten, die mehr zeigen als Namen.
+///
+/// Gruppe, Beschreibung und Parameter stammen aus `kestrel-chartkit`; der Platz
+/// (Overlay oder Pane) aus [`placement_for`]. Es erscheinen genau die Namen von
+/// [`IndicatorSeries::available`], in Chartkits Reihenfolge der Familien.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct CatalogEntry {
+    pub name: String,
+    pub family: String,
+    pub description: String,
+    /// `"overlay"` oder `"pane"`.
+    pub placement: &'static str,
+    /// Die Zahlenparameter, die [`IndicatorSeries::new`] über die Parameterliste annimmt.
+    pub params: Vec<CatalogParam>,
+}
+
+/// Ein Zahlenparameter eines Katalogeintrags.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct CatalogParam {
+    pub name: String,
+    pub meaning: String,
+    pub default: f64,
+    pub min: f64,
+    pub max: f64,
+    /// Ganze Zahl (`Count`), sonst beliebige Zahl im Bereich.
+    pub integer: bool,
+}
+
+/// Der Katalog aller Indikatoren, die über Bars gespeist werden, nach Familien.
+pub fn catalog() -> Vec<CatalogEntry> {
+    use kestrel_chartkit::indicator::definition::{families, ParamKind};
+
+    let available: std::collections::HashSet<String> =
+        IndicatorSeries::available().into_iter().collect();
+    families()
+        .flat_map(|(family, definitions)| definitions.iter().map(move |d| (family, *d)))
+        .filter(|(_, d)| available.contains(d.name))
+        .map(|(family, d)| CatalogEntry {
+            name: d.name.to_string(),
+            family: family.to_string(),
+            description: d.description.to_string(),
+            placement: match placement_for(d.name) {
+                IndicatorPlacement::Overlay => "overlay",
+                IndicatorPlacement::Pane => "pane",
+            },
+            params: d
+                .params
+                .iter()
+                .filter_map(|p| {
+                    let (default, min, max, integer) = match p.kind {
+                        ParamKind::Count { default, min, max } => {
+                            (default as f64, min as f64, max as f64, true)
+                        }
+                        ParamKind::Number { default, min, max } => (default, min, max, false),
+                        _ => return None,
+                    };
+                    Some(CatalogParam {
+                        name: p.name.to_string(),
+                        meaning: p.meaning.to_string(),
+                        default,
+                        min,
+                        max,
+                        integer,
+                    })
+                })
+                .collect(),
+        })
+        .collect()
+}
+
 /// Eine benannte Linie einer Indikatorausgabe.
 #[derive(Debug, Clone, Default)]
 pub struct IndicatorLine {
@@ -444,5 +514,34 @@ mod tests {
             series.values().last().map(|(t, _)| *t),
             other.last().map(|c| c.time)
         );
+    }
+
+    #[test]
+    fn the_catalog_lists_every_available_indicator_once() {
+        let names: Vec<String> = catalog().into_iter().map(|e| e.name).collect();
+        let mut available = IndicatorSeries::available();
+        let mut listed = names.clone();
+        available.sort();
+        listed.sort();
+        assert_eq!(listed, available);
+    }
+
+    #[test]
+    fn catalog_entries_carry_family_placement_and_params() {
+        let entries = catalog();
+        let rsi = entries.iter().find(|e| e.name == "rsi").expect("rsi");
+        assert_eq!(rsi.placement, "pane");
+        assert!(!rsi.family.is_empty() && !rsi.description.is_empty());
+        let period = rsi
+            .params
+            .iter()
+            .find(|p| p.name == "rsi_len")
+            .expect("rsi_len");
+        assert!(period.integer && period.min <= period.default && period.default <= period.max);
+        let bb = entries
+            .iter()
+            .find(|e| e.name == "bollinger")
+            .expect("bollinger");
+        assert_eq!(bb.placement, "overlay");
     }
 }

@@ -209,6 +209,18 @@ impl ChartState {
         }
     }
 
+    /// Wechselt den Zeitrahmen zur Laufzeit.
+    ///
+    /// Der Zeitrahmen bestimmt die Bar-Dauer, mit der Achse und Werkzeuge über die
+    /// Daten hinaus rechnen, und die Schritte der Zeitachse. `pub timeframe` allein
+    /// zu setzen, ließe den Viewport bei der alten Dauer. Die Kerzen bleiben, wie sie
+    /// sind — wer einen anderen Zeitrahmen zeigt, setzt danach die passenden.
+    pub fn set_timeframe(&mut self, timeframe: Timeframe) {
+        self.timeframe = timeframe;
+        self.viewport.set_timeframe(timeframe);
+        self.mark_dirty();
+    }
+
     /// Lesezugriff auf den Kerzensatz.
     pub fn candles(&self) -> &[Candle] {
         &self.candles
@@ -812,5 +824,13 @@ mod live_update_tests {
         state.replace_candles_keep_view(next);
 
         assert!(state.viewport.price.max >= 500.0);
+    }
+
+    #[test]
+    fn switching_the_timeframe_reaches_the_viewport() {
+        let mut state = state_with(10);
+        state.set_timeframe(Timeframe::H1);
+        assert_eq!(state.timeframe, Timeframe::H1);
+        assert_eq!(state.viewport.timeframe(), Timeframe::H1);
     }
 }

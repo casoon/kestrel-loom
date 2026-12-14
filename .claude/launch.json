@@ -4,8 +4,24 @@
     {
       "name": "demo",
       "runtimeExecutable": "python3",
-      "runtimeArgs": ["-m", "http.server", "8477"],
+      "runtimeArgs": [
+        "-m",
+        "http.server",
+        "8477"
+      ],
       "port": 8477
+    },
+    {
+      "name": "site",
+      "runtimeExecutable": "pnpm",
+      "runtimeArgs": [
+        "--dir",
+        "site",
+        "dev",
+        "--port",
+        "4321"
+      ],
+      "port": 4321
     }
   ]
 }
