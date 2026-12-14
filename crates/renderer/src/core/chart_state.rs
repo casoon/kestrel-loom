@@ -304,35 +304,36 @@ impl ChartState {
         let time_start = self.candles.first().unwrap().time;
         let time_end = self.candles.last().unwrap().time;
 
-        let mut min_price = f64::MAX;
-        let mut max_price = f64::MIN;
-
-        for candle in &self.candles {
-            min_price = min_price.min(candle.l);
-            max_price = max_price.max(candle.h);
-        }
-
-        // 5 % Luft, dann beide Enden nach außen auf den glatten Schritt der Achse:
-        // oberste und unterste Gitterlinie liegen am Rand der Zeichenfläche.
-        let price_padding = (max_price - min_price) * 0.05;
-        let (low, high) = crate::utils::ticks::nice_bounds(
-            min_price - price_padding,
-            max_price + price_padding,
-            crate::utils::ticks::TARGET_INTERVALS,
-        );
+        let price = padded_price_range(&self.candles);
 
         self.viewport.fit_to_data(
             TimeRange {
                 start: time_start,
                 end: time_end,
             },
-            PriceRange {
-                min: low,
-                max: high,
-            },
+            price,
         );
 
         self.mark_dirty();
+    }
+
+    /// Auto-Skalierung: passt den Preisbereich an die sichtbaren Kerzen an.
+    ///
+    /// Dieselbe Rechnung wie [`ChartState::fit_to_data`], nur über den Ausschnitt —
+    /// nach dem Einpassen auf alle Daten ändert sie also nichts. Gilt nur, solange
+    /// die Preisskala nicht gesperrt ist; vertikales Verschieben oder Ziehen an der
+    /// Preisachse sperrt sie, ein Doppelklick gibt sie wieder frei. `render_chart`
+    /// ruft das je Frame, damit Zoom, Verschieben, Zeitleiste, Nachlauf und neue
+    /// Kerzen nicht jeder für sich daran denken müssen.
+    pub fn fit_price_to_visible(&mut self) {
+        if self.viewport.price_locked {
+            return;
+        }
+        let visible = self.visible_candles();
+        if visible.is_empty() {
+            return;
+        }
+        self.viewport.price = padded_price_range(visible);
     }
 
     /// Resize the chart
@@ -553,6 +554,30 @@ impl ChartState {
     }
 }
 
+/// Preisbereich über `candles`: 5 % Luft, dann beide Enden nach außen auf den
+/// glatten Schritt der Achse — oberste und unterste Gitterlinie liegen am Rand der
+/// Zeichenfläche. Eine Spanne von null (eine einzelne Doji-Kerze) bekommt einen
+/// Mindestabstand, sonst teilte die Preisabbildung durch null.
+fn padded_price_range(candles: &[Candle]) -> PriceRange {
+    let (mut low, mut high) = (f64::MAX, f64::MIN);
+    for candle in candles {
+        low = low.min(candle.l);
+        high = high.max(candle.h);
+    }
+    let span = high - low;
+    let padding = if span > 0.0 {
+        span * 0.05
+    } else {
+        (high.abs() * 0.001).max(f64::EPSILON)
+    };
+    let (min, max) = crate::utils::ticks::nice_bounds(
+        low - padding,
+        high + padding,
+        crate::utils::ticks::TARGET_INTERVALS,
+    );
+    PriceRange { min, max }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -693,6 +718,76 @@ mod live_update_tests {
 
         assert_eq!(state.viewport.bars().span(), span);
         assert!((state.viewport.right_offset() - right_gap).abs() < 1e-9);
+    }
+
+    /// Ein Anstieg über 200 Bars: Kerze i liegt um 100 + i.
+    fn rising(count: i64) -> Vec<Candle> {
+        (0..count)
+            .map(|i| {
+                let base = 100.0 + i as f64;
+                Candle::new(
+                    Seconds::new(1_600_000_000 + i * 300),
+                    base,
+                    base + 1.0,
+                    base - 1.0,
+                    base + 0.5,
+                    1.0,
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn auto_scale_follows_the_visible_bars() {
+        let mut state = ChartState::new(800, 400, Timeframe::M5);
+        state.set_candles(rising(200));
+        let fitted = state.viewport.price;
+
+        // Nur die letzten 20 Bars (Tief 279, Hoch 300) ins Bild holen.
+        state.set_bars(180.0, 199.0);
+        state.fit_price_to_visible();
+
+        let price = state.viewport.price;
+        assert!(price.min > fitted.min && price.max <= fitted.max);
+        assert!(price.min <= 279.0 && price.min > 270.0, "{price:?}");
+        assert!(price.max >= 300.0 && price.max < 310.0, "{price:?}");
+    }
+
+    #[test]
+    fn auto_scale_leaves_a_fitted_view_unchanged() {
+        let mut state = ChartState::new(800, 400, Timeframe::M5);
+        state.set_candles(rising(200));
+        let fitted = state.viewport.price;
+
+        state.fit_price_to_visible();
+
+        assert_eq!(state.viewport.price, fitted);
+    }
+
+    #[test]
+    fn auto_scale_stops_once_the_price_is_dragged() {
+        let mut state = ChartState::new(800, 400, Timeframe::M5);
+        state.set_candles(rising(200));
+        state.pan(0, 30);
+        let dragged = state.viewport.price;
+
+        state.set_bars(180.0, 199.0);
+        state.fit_price_to_visible();
+
+        assert!(state.viewport.price_locked);
+        assert_eq!(state.viewport.price, dragged);
+    }
+
+    #[test]
+    fn a_single_flat_bar_still_has_a_price_span() {
+        let mut state = ChartState::new(800, 400, Timeframe::M5);
+        let mut flat = candles(1);
+        let c = &mut flat[0];
+        (c.o, c.h, c.l, c.c) = (100.0, 100.0, 100.0, 100.0);
+        state.set_candles(flat);
+
+        let price = state.viewport.price;
+        assert!(price.max > price.min, "{price:?}");
     }
 
     #[test]
