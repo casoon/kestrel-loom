@@ -1462,3 +1462,94 @@ fn zigzag_connects_pivots_with_straight_segments() {
 
     assert_golden("full_frame_with_zigzag_overlay", stream(&commands));
 }
+
+/// Befehle, die ein Frame mit Werkzeug-Eingabe gegenüber demselben Frame ohne sie
+/// zusätzlich zeichnet — Vorschau, gesetzte Punkte, Anker.
+fn overlay_commands(arm: impl FnOnce(&mut ChartState)) -> Vec<String> {
+    let build = || {
+        let mut generator = CandleGenerator::new(
+            GeneratorConfig::crypto()
+                .with_seed(42)
+                .with_timeframe(Timeframe::M5),
+        );
+        let mut state = ChartState::new(800, 400, Timeframe::M5);
+        state.set_candles(generator.generate(150));
+        state.fit_to_data();
+        state
+    };
+    let frame = |state: &mut ChartState| {
+        let mut recorder = BatchRenderer::new(800, 400);
+        render_chart(state, &RenderExtras::default(), &mut recorder);
+        recorder
+            .commands()
+            .iter()
+            .map(format_command)
+            .collect::<Vec<_>>()
+    };
+
+    let mut plain = build();
+    let base = frame(&mut plain);
+
+    let mut state = build();
+    arm(&mut state);
+    let with = frame(&mut state);
+
+    // Die Basis ist eine Teilfolge des Frames mit Eingabe; was übrig bleibt, ist neu.
+    let mut rest = base.iter().peekable();
+    with.into_iter()
+        .filter(|line| {
+            if rest.peek() == Some(&line) {
+                rest.next();
+                false
+            } else {
+                true
+            }
+        })
+        .collect()
+}
+
+fn node_at(state: &ChartState, x: f64, y: f64) -> ToolNode {
+    ToolNode::new(state.viewport.x_to_time(x), state.viewport.y_to_price(y))
+}
+
+#[test]
+fn the_preview_of_a_trend_line_is_stable() {
+    use kestrel_loom::tools::ToolKind;
+
+    let extra = overlay_commands(|state| {
+        state.arm_tool(Some(ToolKind::Trend));
+        let first = node_at(state, 200.0, 120.0);
+        state.tool_input.anchors.push(first);
+        state.tool_input.preview = Some(node_at(state, 420.0, 220.0));
+    });
+
+    assert!(!extra.is_empty(), "die Vorschau zeichnet etwas");
+    assert_golden("tool_preview_trend", extra.join("\n"));
+}
+
+#[test]
+fn handles_of_a_selected_drawing_are_stable_and_the_hovered_one_stands_out() {
+    let setup = |hover: bool| {
+        move |state: &mut ChartState| {
+            let from = node_at(state, 200.0, 120.0);
+            let to = node_at(state, 420.0, 220.0);
+            state
+                .tool_manager
+                .add_tool(Box::new(TrendLine::with_nodes("t".to_string(), from, to)));
+            state.selected_tools = vec!["t".to_string()];
+            if hover {
+                state.tool_input.hover_handle = Some(("t".to_string(), 1));
+            }
+        }
+    };
+    // Die Linie selbst gehört zu beiden Frames; verglichen wird nur der Unterschied.
+    let plain = overlay_commands(setup(false));
+    let hovered = overlay_commands(setup(true));
+
+    assert_ne!(
+        plain, hovered,
+        "der Anker unter dem Zeiger sieht anders aus"
+    );
+    assert_golden("tool_handles", plain.join("\n"));
+    assert_golden("tool_handles_hovered", hovered.join("\n"));
+}

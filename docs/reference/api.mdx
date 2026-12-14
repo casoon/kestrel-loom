@@ -105,6 +105,13 @@ height(id, fraction)  layout()  lines()  valuesAt(time?)  artifacts(on)`}
   bar nearest to `time` (Unix seconds). The values are the series that are drawn, in the colors they
   are drawn in; `value` is `null` where a line has no point on that bar (warm-up, the inactive side
   of Supertrend, ZigZag between pivots).
+
+  The separators between the price chart and the first pane, and between panes, can be dragged
+  with the mouse: the cursor turns to `row-resize` over them. Dragging the first one trades height
+  with the price chart; dragging one between two panes moves height from one to the other. A pane
+  keeps at least 56 px, the panes together take at most 62 % of the chart, and the price chart
+  keeps the rest. A double click on a separator restores the default height (28 %, scaled down
+  when that does not fit). `height(id, fraction)` and `layout()` read and write the same values.
 </ApiEntry>
 
 <ApiEntry
@@ -114,9 +121,27 @@ height(id, fraction)  layout()  lines()  valuesAt(time?)  artifacts(on)`}
   signature={`trendLine(id, a, b)  horizontalLine(id, price)  verticalLine(id, time)
 rectangle(id, a, b)  ellipse(id, a, b)  fibonacci(id, a, b)  textLabel(id, at, text)
 remove(id)  clear()  all()  selectAt(x, y, additive?)  selectInRect(x1, y1, x2, y2, additive?)
-selected()  deleteSelected()  magnet(mode?)  snap(time, price)  undo()  redo()`}
+selected()  deleteSelected()  magnet(mode?)  snap(time, price)  undo()  redo()
+arm(kind | null)  armed()  pendingText()  commitText(text)  cancelText()`}
 >
   Anchors are `{ time, price }`.
+
+  `arm(kind)` places a tool with the mouse. `kind` is `trend`, `hline`, `vline`, `rect`, `fib`,
+  `ellipse` or `text`; `null` disarms. The next click or clicks place it (one for `hline`, `vline`
+  and `text`, two for the others), a half-transparent preview follows the pointer in between, the
+  magnet applies, and clicks outside the price chart are ignored. Esc cancels. When the tool is
+  finished it disarms itself and selects the new drawing. While a tool is armed the chart does not
+  pan. `armed()` returns `{ kind, placed }` (clicks already set) or `null`.
+
+  Selected drawings show handles on their anchors. Dragging a handle moves that anchor, dragging
+  the body moves the whole selection, a click on empty chart deselects, Delete or Backspace
+  removes the selection. Every placement, completed drag and deletion is one step for `undo()` and
+  `redo()`; a click without moving is none. Keys work while the canvas has focus.
+
+  The chart cannot open a prompt, so the text tool sets only its anchor and waits:
+  `onTextRequest(cb)` reports `{ time, price }`, and the page answers with `commitText(text)`
+  (returns the new id; an empty text sets nothing) or `cancelText()`. `pendingText()` reads the
+  waiting anchor. Touch places a tool with a tap; moving anchors is mouse only.
 </ApiEntry>
 
 <ApiEntry
@@ -143,6 +168,30 @@ cb({ time, bar, indicators })`}
   `indicators.valuesAt()` for that bar. Off the chart `time` and `bar` are `null` and `indicators`
   holds the values of the last bar. The callback is not called for new data; use
   `indicators.valuesAt()` for that.
+</ApiEntry>
+
+<ApiEntry
+  kind="method"
+  lang="js"
+  name="onToolsChange"
+  signature={`onToolsChange(cb) → unsubscribe
+cb(tools)`}
+>
+  Calls `cb` with the drawings (as `tools.all()` returns them) after they changed: placed, an
+  anchor or a drawing dragged, deleted, `undo`, `redo`, `clear`, or created through the
+  `tools.*` creators. Use it to save drawings without polling. Selecting, arming and a click
+  without moving do not call it, and a drag calls it once, when it ends.
+</ApiEntry>
+
+<ApiEntry
+  kind="method"
+  lang="js"
+  name="onTextRequest"
+  signature={`onTextRequest(cb) → unsubscribe
+cb({ time, price })`}
+>
+  Calls `cb` when the text tool has set its anchor and waits for a label. Answer with
+  `tools.commitText(text)` or `tools.cancelText()`, from inside the callback or later.
 </ApiEntry>
 
 <ApiEntry kind="method" lang="js" name="destroy" signature={`destroy()`}>

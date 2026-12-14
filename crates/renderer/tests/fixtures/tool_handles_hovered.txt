@@ -1,0 +1,7 @@
+line (200.00,120.00)-(420.00,220.00) w=2.00
+circle (200.00,120.00) r=4.00
+circle (420.00,220.00) r=4.00
+rect (197.00,117.00) 6.00x6.00 fill=true stroke=false w=0.00
+rect (197.00,117.00) 6.00x6.00 fill=false stroke=true w=1.00
+rect (415.00,215.00) 10.00x10.00 fill=true stroke=false w=0.00
+rect (195.00,115.00) 230.00x110.00 fill=false stroke=true w=1.00

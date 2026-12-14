@@ -617,6 +617,7 @@ pub fn render_chart(state: &mut ChartState, extras: &RenderExtras, renderer: &mu
 
     renderer.set_clip(0.0, 0.0, state.viewport.plot_width(), main_height);
     render_selected_tool_highlights(state, renderer);
+    super::tool_interaction::render_tool_preview(state, renderer);
     renderer.clear_clip();
 
     render_last_price_line(state, main_height, renderer);
@@ -1132,15 +1133,25 @@ fn render_selected_tool_highlights(state: &ChartState, renderer: &mut dyn Render
         let mut min_y = f64::INFINITY;
         let mut max_y = f64::NEG_INFINITY;
 
-        for node in tool.nodes() {
+        for (handle_index, node) in tool.nodes().iter().enumerate() {
             let x = state.viewport.time_to_x(node.time);
             let y = state.viewport.price_to_y(node.price);
             min_x = min_x.min(x);
             max_x = max_x.max(x);
             min_y = min_y.min(y);
             max_y = max_y.max(y);
-            renderer.fill_rect(x - 3.0, y - 3.0, 6.0, 6.0, fill);
-            renderer.stroke_rect(x - 3.0, y - 3.0, 6.0, 6.0, highlight, 1.0);
+            // Der Anker unter dem Zeiger (oder in der Hand) ist größer und gefüllt.
+            let hovered = state
+                .tool_input
+                .hover_handle
+                .as_ref()
+                .is_some_and(|(id, index)| id == tool.id() && *index == handle_index);
+            if hovered {
+                renderer.fill_rect(x - 5.0, y - 5.0, 10.0, 10.0, highlight);
+            } else {
+                renderer.fill_rect(x - 3.0, y - 3.0, 6.0, 6.0, fill);
+                renderer.stroke_rect(x - 3.0, y - 3.0, 6.0, 6.0, highlight, 1.0);
+            }
         }
 
         if min_x.is_finite() {

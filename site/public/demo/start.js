@@ -450,72 +450,56 @@ try {
   // --- Drawing tools -----------------------------------------------------------------
 
   let tool = 'cursor';
-  let anchor = null;
-  let toolSeq = 0;
   const hint = $('demo-hint');
   const setHint = (text) => {
     hint.hidden = !text;
     hint.textContent = text ?? '';
   };
-  const setTool = (name) => {
-    tool = name;
-    anchor = null;
-    workspace.dataset.toolActive = String(name !== 'cursor');
-    press('[data-tool]', document.querySelector(`[data-tool="${name}"]`));
-    setHint(TOOL_HINTS[name]?.[0]);
+  // Show the toolbar the way the chart is: the button of the armed tool is pressed,
+  // the hint follows the clicks already placed. The chart disarms itself after the
+  // last click or on Esc, so the toolbar reads it back instead of keeping a copy.
+  const syncTool = () => {
+    const armed = chart.tools.armed();
+    const name = armed ? armed.kind : 'cursor';
+    if (name !== tool) {
+      tool = name;
+      workspace.dataset.toolActive = String(name !== 'cursor');
+      press('[data-tool]', document.querySelector(`[data-tool="${name}"]`));
+    }
+    setHint(armed ? TOOL_HINTS[armed.kind]?.[armed.placed] : null);
   };
   for (const button of all('[data-tool]')) {
-    button.addEventListener('click', () => setTool(button.dataset.tool));
+    button.addEventListener('click', () => {
+      chart.tools.arm(button.dataset.tool === 'cursor' ? null : button.dataset.tool);
+      syncTool();
+    });
   }
-
-  // The point under the pointer, as the chart reads it: its crosshair follows every
-  // mouse move, so its time and price are exactly where the click lands.
-  const pointAt = () => {
-    const raw = chart.view.crosshair();
-    const cross = raw ? (typeof raw === 'string' ? JSON.parse(raw) : raw) : null;
-    if (!cross) return null;
-    let { time, price } = cross;
-    if (toggleInput('magnet').checked) {
-      const snapped = chart.tools.snap(time, price);
-      const s = typeof snapped === 'string' ? JSON.parse(snapped) : snapped;
-      if (s) ({ time, price } = s);
-    }
-    return { time, price };
-  };
-
-  // Capture phase on the chart box: a click while a tool is armed places it and does
-  // not reach the chart's own pan handling.
-  canvas.parentElement.addEventListener(
-    'mousedown',
-    (e) => {
-      if (tool === 'cursor' || e.button !== 0) return;
-      e.stopPropagation();
-      e.preventDefault();
-      const point = pointAt();
-      if (!point) return;
-      const id = `${tool}-${++toolSeq}`;
-      const twoClicks = ['trend', 'fib', 'rect'].includes(tool);
-      if (twoClicks && !anchor) {
-        anchor = point;
-        setHint(TOOL_HINTS[tool][1]);
-        return;
-      }
-      if (tool === 'trend') chart.tools.trendLine(id, anchor, point);
-      if (tool === 'fib') chart.tools.fibonacci(id, anchor, point);
-      if (tool === 'rect') chart.tools.rectangle(id, anchor, point);
-      if (tool === 'hline') chart.tools.horizontalLine(id, point.price);
-      if (tool === 'vline') chart.tools.verticalLine(id, point.time);
-      if (tool === 'text') {
-        const text = window.prompt(L.labelPrompt, L.labelDefault);
-        if (text) chart.tools.textLabel(id, point, text);
-      }
-      status.textContent = L.drawn(tool, fmt(point.price));
-      setTool('cursor');
-    },
-    true,
-  );
+  // The second click of a two-click tool, and Esc, change the armed state without
+  // changing the drawings.
+  canvas.addEventListener('mouseup', syncTool);
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && tool !== 'cursor') setTool('cursor');
+    if (e.key === 'Escape') {
+      chart.tools.arm(null);
+      syncTool();
+    }
+  });
+
+  // A finished drawing: say what was drawn and return to the cursor.
+  chart.onToolsChange((drawings) => {
+    if (tool !== 'cursor' && !chart.tools.armed()) {
+      const last = drawings[drawings.length - 1];
+      status.textContent = L.drawn(tool, fmt(last?.nodes?.[0]?.price));
+    }
+    syncTool();
+  });
+
+  // The text tool places its anchor and asks for the label: the chart cannot open a
+  // prompt itself.
+  chart.onTextRequest(() => {
+    const text = window.prompt(L.labelPrompt, L.labelDefault);
+    if (text) chart.tools.commitText(text);
+    else chart.tools.cancelText();
+    syncTool();
   });
 
   $('demo-undo').addEventListener('click', () => chart.tools.undo());

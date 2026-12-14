@@ -14,8 +14,8 @@ use kestrel_loom::core::{
 
 use crate::canvas2d::Canvas2DRenderer;
 use kestrel_loom::core::{
-    next_pane_id, pane_height_total, render_chart, update_indicator_panes, CompareSymbol,
-    IndicatorPane, RenderExtras,
+    next_pane_id, normalize_pane_heights, pane_height_total, render_chart, update_indicator_panes,
+    CompareSymbol, IndicatorPane, RenderExtras, DEFAULT_PANE_FRACTION,
 };
 
 /// Main WASM Chart instance that can be controlled from JavaScript
@@ -24,8 +24,6 @@ pub struct WasmChart {
     state: ChartState,
     event_handler: EventHandler,
     renderer: Option<Canvas2DRenderer>,
-    undo_stack: Vec<String>,
-    redo_stack: Vec<String>,
     compare_symbols: Vec<CompareSymbol>,
     footprint_candles: Vec<FootprintCandle>,
     footprint_enabled: bool,
@@ -51,8 +49,6 @@ impl WasmChart {
             state: ChartState::new(width, height, tf),
             event_handler: EventHandler::new(),
             renderer: None,
-            undo_stack: Vec::new(),
-            redo_stack: Vec::new(),
             compare_symbols: Vec::new(),
             footprint_candles: Vec::new(),
             footprint_enabled: false,
@@ -302,8 +298,11 @@ impl WasmChart {
             button: mouse_button,
         };
 
-        self.event_handler
-            .handle_mouse_event(event, &mut self.state);
+        self.event_handler.handle_mouse_event_with_panes(
+            event,
+            &mut self.state,
+            &mut self.indicator_panes,
+        );
     }
 
     /// Handle mouse up event
@@ -322,16 +321,22 @@ impl WasmChart {
             button: mouse_button,
         };
 
-        self.event_handler
-            .handle_mouse_event(event, &mut self.state);
+        self.event_handler.handle_mouse_event_with_panes(
+            event,
+            &mut self.state,
+            &mut self.indicator_panes,
+        );
     }
 
     /// Handle mouse move event
     #[wasm_bindgen(js_name = onMouseMove)]
     pub fn on_mouse_move(&mut self, x: f64, y: f64) {
         let event = MouseEvent::Move { x, y };
-        self.event_handler
-            .handle_mouse_event(event, &mut self.state);
+        self.event_handler.handle_mouse_event_with_panes(
+            event,
+            &mut self.state,
+            &mut self.indicator_panes,
+        );
     }
 
     /// Rad-, Trackpad- oder Pinch-Eingabe.
@@ -362,8 +367,11 @@ impl WasmChart {
             delta_mode,
             timestamp_ms,
         });
-        self.event_handler
-            .handle_mouse_event(event, &mut self.state);
+        self.event_handler.handle_mouse_event_with_panes(
+            event,
+            &mut self.state,
+            &mut self.indicator_panes,
+        );
     }
 
     /// Veraltet — nur noch für Einbindungen, die `onWheel` nicht kennen.
@@ -384,16 +392,22 @@ impl WasmChart {
     #[wasm_bindgen(js_name = onMouseLeave)]
     pub fn on_mouse_leave(&mut self) {
         let event = MouseEvent::Leave;
-        self.event_handler
-            .handle_mouse_event(event, &mut self.state);
+        self.event_handler.handle_mouse_event_with_panes(
+            event,
+            &mut self.state,
+            &mut self.indicator_panes,
+        );
     }
 
     /// Handle double click event
     #[wasm_bindgen(js_name = onDoubleClick)]
     pub fn on_double_click(&mut self, x: f64, y: f64) {
         let event = MouseEvent::DoubleClick { x, y };
-        self.event_handler
-            .handle_mouse_event(event, &mut self.state);
+        self.event_handler.handle_mouse_event_with_panes(
+            event,
+            &mut self.state,
+            &mut self.indicator_panes,
+        );
     }
 
     /// Handle touch start
@@ -449,6 +463,18 @@ impl WasmChart {
     pub fn scrollbar_cursor_at(&self, x: f64, y: f64) -> String {
         self.state
             .scrollbar_cursor(x, y)
+            .unwrap_or_default()
+            .to_string()
+    }
+
+    /// Cursor-Form an dieser Stelle, als CSS-Name: `"row-resize"` über einer Trennlinie
+    /// zwischen Panes, `"crosshair"` bei bereitliegendem Werkzeug, `"grab"` über einem
+    /// Anker, `"move"` über einer Zeichnung, dazu die Formen der Zeitleiste. Leer heißt:
+    /// Standard.
+    #[wasm_bindgen(js_name = cursorAt)]
+    pub fn cursor_at(&self, x: f64, y: f64) -> String {
+        self.event_handler
+            .cursor_at(x, y, &self.state, &self.indicator_panes)
             .unwrap_or_default()
             .to_string()
     }
@@ -746,53 +772,20 @@ impl WasmChart {
 
     // ========== Undo/Redo API ==========
 
-    fn _snapshot_tools(&self) -> String {
-        self.state.tool_manager.to_json().unwrap_or_default()
-    }
-
     fn _push_undo(&mut self) {
-        let snap = self._snapshot_tools();
-        self.undo_stack.push(snap);
-        if self.undo_stack.len() > 50 {
-            self.undo_stack.remove(0);
-        }
-        self.redo_stack.clear();
+        self.state.push_tool_undo();
     }
 
     /// Undo the last drawing action. Returns true if there was something to undo.
     #[wasm_bindgen(js_name = undo)]
     pub fn undo(&mut self) -> bool {
-        let Some(snap) = self.undo_stack.pop() else {
-            return false;
-        };
-        let current = self._snapshot_tools();
-        self.redo_stack.push(current);
-        if self.redo_stack.len() > 50 {
-            self.redo_stack.remove(0);
-        }
-        if let Ok(manager) = kestrel_loom::tools::ToolManager::from_json(&snap) {
-            self.state.tool_manager = manager;
-            self.state.mark_dirty();
-        }
-        true
+        self.state.undo_tools()
     }
 
     /// Redo the last undone drawing action. Returns true if there was something to redo.
     #[wasm_bindgen(js_name = redo)]
     pub fn redo(&mut self) -> bool {
-        let Some(snap) = self.redo_stack.pop() else {
-            return false;
-        };
-        let current = self._snapshot_tools();
-        self.undo_stack.push(current);
-        if self.undo_stack.len() > 50 {
-            self.undo_stack.remove(0);
-        }
-        if let Ok(manager) = kestrel_loom::tools::ToolManager::from_json(&snap) {
-            self.state.tool_manager = manager;
-            self.state.mark_dirty();
-        }
-        true
+        self.state.redo_tools()
     }
 
     // ========== Drawing Tools API ==========
@@ -953,6 +946,80 @@ impl WasmChart {
         Ok(())
     }
 
+    // ========== Werkzeuge mit der Maus setzen ==========
+
+    /// Legt ein Werkzeug bereit: die nächsten Klicks setzen es, eine Vorschau folgt dem
+    /// Zeiger. `kind`: `trend`, `hline`, `vline`, `rect`, `fib`, `ellipse`, `text`;
+    /// `null` oder `undefined` nimmt es weg. Nach dem Setzen ist das Werkzeug wieder weg.
+    #[wasm_bindgen(js_name = armTool)]
+    pub fn arm_tool(&mut self, kind: Option<String>) -> Result<(), JsValue> {
+        let kind = match kind.as_deref() {
+            None | Some("") => None,
+            Some(name) => Some(kestrel_loom::tools::ToolKind::parse(name).ok_or_else(|| {
+                JsValue::from_str(
+                    "Unknown tool. Use: trend, hline, vline, rect, fib, ellipse, text",
+                )
+            })?),
+        };
+        self.state.arm_tool(kind);
+        Ok(())
+    }
+
+    /// Das bereitliegende Werkzeug oder leer.
+    #[wasm_bindgen(js_name = getArmedTool)]
+    pub fn get_armed_tool(&self) -> String {
+        self.state
+            .tool_input
+            .armed
+            .map(|kind| kind.as_str().to_string())
+            .unwrap_or_default()
+    }
+
+    /// Wie viele Klicks des bereitliegenden Werkzeugs schon gesetzt sind.
+    #[wasm_bindgen(js_name = getArmedProgress)]
+    pub fn get_armed_progress(&self) -> u32 {
+        self.state.tool_input.anchors.len() as u32
+    }
+
+    /// Wartet ein gesetzter Textanker auf seine Beschriftung?
+    #[wasm_bindgen(js_name = hasPendingText)]
+    pub fn has_pending_text(&self) -> bool {
+        self.state.tool_input.pending_text.is_some()
+    }
+
+    /// Der wartende Textanker als JSON `{ time, price }`, sonst leer.
+    #[wasm_bindgen(js_name = getPendingText)]
+    pub fn get_pending_text(&self) -> String {
+        self.state
+            .tool_input
+            .pending_text
+            .as_ref()
+            .map(|node| {
+                serde_json::json!({ "time": node.time.get(), "price": node.price }).to_string()
+            })
+            .unwrap_or_default()
+    }
+
+    /// Setzt den wartenden Textanker mit dieser Beschriftung und gibt die ID der neuen
+    /// Zeichnung. Bei leerem Text oder ohne wartenden Anker leer, und das Werkzeug ist weg.
+    #[wasm_bindgen(js_name = commitText)]
+    pub fn commit_text(&mut self, text: &str) -> String {
+        self.state.commit_pending_text(text).unwrap_or_default()
+    }
+
+    /// Verwirft den wartenden Textanker und nimmt das Werkzeug weg.
+    #[wasm_bindgen(js_name = cancelText)]
+    pub fn cancel_text(&mut self) {
+        self.state.commit_pending_text("");
+    }
+
+    /// Zähler, der bei jeder Änderung der Zeichnungen wächst — Setzen, Ändern, Löschen,
+    /// Rückgängig, Wiederholen, Leeren. Wer speichern will, vergleicht ihn mit dem letzten Wert.
+    #[wasm_bindgen(js_name = getToolsRevision)]
+    pub fn get_tools_revision(&self) -> u32 {
+        self.state.tool_input.revision
+    }
+
     // ========== Bar Spacing API ==========
 
     /// Set additional bar spacing in CSS pixels (positive = wider bars, negative = narrower)
@@ -1099,7 +1166,9 @@ impl WasmChart {
     /// End a bulk drawing drag.
     #[wasm_bindgen(js_name = endSelectedDrawingsDrag)]
     pub fn end_selected_tools_drag(&mut self) {
-        self.drawing_drag_anchor = None;
+        if self.drawing_drag_anchor.take().is_some() {
+            self.state.tool_input.bump();
+        }
     }
 
     /// Delete all selected drawings as one undoable operation.
@@ -1168,7 +1237,7 @@ impl WasmChart {
         } else {
             id.to_string()
         };
-        let pane = IndicatorPane::new(pane_id.clone(), indicator_id, params, 0.28)
+        let pane = IndicatorPane::new(pane_id.clone(), indicator_id, params, DEFAULT_PANE_FRACTION)
             .map_err(|e| JsValue::from_str(&e))?;
         self.indicator_panes.push(pane);
         self.normalize_indicator_panes();
@@ -1365,21 +1434,7 @@ impl WasmChart {
     }
 
     fn normalize_indicator_panes(&mut self) {
-        if self.indicator_panes.is_empty() {
-            return;
-        }
-        let max_indicator_total = 0.62_f64;
-        let total = pane_height_total(&self.indicator_panes);
-        if total <= max_indicator_total {
-            return;
-        }
-        for pane in self
-            .indicator_panes
-            .iter_mut()
-            .filter(|pane| pane.has_own_pane())
-        {
-            pane.height_fraction = pane.height_fraction / total * max_indicator_total;
-        }
+        normalize_pane_heights(&mut self.indicator_panes);
     }
 
     fn pane_layout_json(&self) -> Vec<serde_json::Value> {

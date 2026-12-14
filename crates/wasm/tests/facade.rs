@@ -544,3 +544,143 @@ fn values_at_follows_the_crosshair() {
     assert!(chart.get_crosshair_bar_time().is_none());
     assert_eq!(values(&mut chart, None)["crosshair"], false);
 }
+
+// --- Werkzeuge und Panes mit der Maus -------------------------------------------------
+
+fn click(chart: &mut WasmChart, x: f64, y: f64) {
+    chart.on_mouse_move(x, y);
+    chart.on_mouse_down(x, y, 0);
+    chart.on_mouse_up(x, y, 0);
+}
+
+fn tool_count(chart: &WasmChart) -> usize {
+    chart.get_tools().matches("\"id\"").count()
+}
+
+#[wasm_bindgen_test]
+fn an_armed_tool_is_placed_by_clicks_and_is_one_undo_step() {
+    let mut chart = chart_with_data(100);
+    chart.arm_tool(Some("trend".to_string())).unwrap();
+    assert_eq!(chart.get_armed_tool(), "trend");
+
+    click(&mut chart, 200.0, 100.0);
+    assert_eq!(tool_count(&chart), 0, "ein Klick setzt noch nichts");
+    click(&mut chart, 400.0, 200.0);
+
+    assert_eq!(tool_count(&chart), 1);
+    assert_eq!(chart.get_armed_tool(), "", "danach wieder Cursor");
+    assert!(chart.undo());
+    assert_eq!(tool_count(&chart), 0);
+    assert!(!chart.undo());
+}
+
+#[wasm_bindgen_test]
+fn an_unknown_tool_is_rejected_and_none_disarms() {
+    let mut chart = chart_with_data(20);
+    assert!(chart.arm_tool(Some("pinsel".to_string())).is_err());
+
+    chart.arm_tool(Some("hline".to_string())).unwrap();
+    chart.arm_tool(None).unwrap();
+    click(&mut chart, 300.0, 150.0);
+    assert_eq!(tool_count(&chart), 0);
+}
+
+#[wasm_bindgen_test]
+fn escape_cancels_and_delete_removes_the_selection() {
+    let mut chart = chart_with_data(100);
+    chart.arm_tool(Some("trend".to_string())).unwrap();
+    click(&mut chart, 200.0, 100.0);
+    chart.on_key_down("Escape".to_string());
+    assert_eq!(chart.get_armed_tool(), "");
+
+    chart.arm_tool(Some("hline".to_string())).unwrap();
+    click(&mut chart, 300.0, 150.0);
+    assert_eq!(tool_count(&chart), 1);
+    assert_eq!(chart.get_selected_tools(), "[\"hline-1\"]");
+
+    chart.on_key_down("Delete".to_string());
+    assert_eq!(tool_count(&chart), 0);
+    assert!(chart.undo());
+    assert_eq!(tool_count(&chart), 1);
+}
+
+#[wasm_bindgen_test]
+fn the_text_tool_waits_for_a_label() {
+    let mut chart = chart_with_data(100);
+    chart.arm_tool(Some("text".to_string())).unwrap();
+    click(&mut chart, 300.0, 150.0);
+
+    assert!(chart.has_pending_text());
+    assert!(chart.get_pending_text().contains("\"price\""));
+    assert_eq!(tool_count(&chart), 0);
+
+    assert_eq!(chart.commit_text("Ziel"), "text-1");
+    assert!(!chart.has_pending_text());
+    assert!(chart.get_tools().contains("Ziel"));
+
+    chart.arm_tool(Some("text".to_string())).unwrap();
+    click(&mut chart, 320.0, 150.0);
+    chart.cancel_text();
+    assert!(!chart.has_pending_text());
+    assert_eq!(chart.get_armed_tool(), "");
+    assert_eq!(tool_count(&chart), 1);
+}
+
+#[wasm_bindgen_test]
+fn the_revision_grows_with_every_change_to_the_drawings() {
+    let mut chart = chart_with_data(100);
+    let start = chart.get_tools_revision();
+
+    chart.arm_tool(Some("hline".to_string())).unwrap();
+    assert_eq!(
+        chart.get_tools_revision(),
+        start,
+        "Bereitlegen ändert nichts"
+    );
+
+    click(&mut chart, 300.0, 150.0);
+    let placed = chart.get_tools_revision();
+    assert!(placed != start);
+
+    chart.undo();
+    assert!(chart.get_tools_revision() != placed);
+}
+
+#[wasm_bindgen_test]
+fn the_cursor_names_a_separator_between_panes() {
+    let mut chart = chart_with_data(100);
+    chart.add_indicator_pane("rsi", "{}").unwrap();
+    chart.add_indicator_pane("macd", "{}").unwrap();
+
+    // 400 px hoch, zwei Panes zu je 0,28: erste Trennlinie bei 400 · 0,44.
+    assert_eq!(chart.cursor_at(300.0, 176.0), "row-resize");
+    assert_eq!(chart.cursor_at(300.0, 60.0), "");
+
+    chart.arm_tool(Some("trend".to_string())).unwrap();
+    assert_eq!(chart.cursor_at(300.0, 60.0), "crosshair");
+}
+
+#[wasm_bindgen_test]
+fn dragging_a_separator_resizes_the_panes_and_a_double_click_resets_them() {
+    let mut chart = chart_with_data(100);
+    chart.add_indicator_pane("rsi", "{}").unwrap();
+    chart.add_indicator_pane("macd", "{}").unwrap();
+    let before = chart.get_pane_layout();
+
+    chart.on_mouse_move(300.0, 176.0);
+    chart.on_mouse_down(300.0, 176.0, 0);
+    chart.on_mouse_move(300.0, 200.0);
+    chart.on_mouse_up(300.0, 200.0, 0);
+    assert_ne!(
+        chart.get_pane_layout(),
+        before,
+        "die Höhe hat sich geändert"
+    );
+
+    chart.on_double_click(300.0, 200.0);
+    assert_eq!(
+        chart.get_pane_layout(),
+        before,
+        "Doppelklick stellt die Standardhöhen her"
+    );
+}
