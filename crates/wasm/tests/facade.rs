@@ -684,3 +684,52 @@ fn dragging_a_separator_resizes_the_panes_and_a_double_click_resets_them() {
         "Doppelklick stellt die Standardhöhen her"
     );
 }
+
+/// Trackpad-Skalieren: über dem Plot zoomt senkrechtes Wischen die Zeit, über der
+/// Preisachse skaliert es den Preis. `onWheel` meldet, ob der Chart das Ereignis
+/// verbraucht hat — daran hängt `preventDefault` der Einbindung.
+#[wasm_bindgen_test]
+fn a_vertical_swipe_scales_the_price_only_on_the_price_axis() {
+    let mut chart = chart_with_data(200);
+    assert!(!chart.is_price_locked());
+
+    // Plot (800x400): senkrechtes Wischen zoomt, sperrt den Preis aber nicht.
+    assert!(chart.on_wheel(300.0, 150.0, 0.0, -8.0, false, 0, 0.0));
+    assert!(!chart.is_price_locked());
+
+    // Preisachse rechts: Preis skalieren und sperren.
+    assert!(chart.on_wheel(780.0, 150.0, 0.0, 8.0, false, 0, 500.0));
+    assert!(chart.is_price_locked());
+
+    // Doppelklick auf der Preisachse: Auto-Skalierung wieder an.
+    chart.on_double_click(780.0, 150.0);
+    assert!(!chart.is_price_locked());
+}
+
+#[wasm_bindgen_test]
+fn page_mode_hands_vertical_swipes_over_the_plot_back_to_the_page() {
+    let mut chart = chart_with_data(200);
+    assert!(chart.set_wheel_mode("seite").is_err(), "unbekannter Modus");
+    chart.set_wheel_mode("page").unwrap();
+
+    assert!(!chart.on_wheel(300.0, 150.0, 0.0, -8.0, false, 0, 0.0));
+    assert!(
+        chart.on_wheel(300.0, 150.0, 0.0, -8.0, true, 0, 500.0),
+        "Pinch"
+    );
+    assert!(
+        chart.on_wheel(780.0, 150.0, 0.0, 8.0, false, 0, 1000.0),
+        "Achse"
+    );
+
+    chart.set_wheel_mode("chart").unwrap();
+    assert!(chart.on_wheel(300.0, 150.0, 0.0, -8.0, false, 0, 2000.0));
+}
+
+#[wasm_bindgen_test]
+fn the_cursor_names_the_axes() {
+    let chart = chart_with_data(50);
+    assert_eq!(chart.cursor_at(780.0, 150.0), "ns-resize");
+    assert_eq!(chart.cursor_at(300.0, 395.0), "ew-resize");
+    assert_eq!(chart.cursor_at(300.0, 150.0), "");
+}

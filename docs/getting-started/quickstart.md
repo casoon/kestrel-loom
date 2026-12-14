@@ -24,7 +24,8 @@ const chart = await createChart(canvas, { timeframe: '5m', dark: true });
 
 `createChart` loads the WebAssembly module, wires mouse, touch and keyboard input and starts a
 render loop that only draws when something changed. Each of these can be turned off with
-`autoInput`, `autoResize` and `autoRender`.
+`autoInput`, `autoResize` and `autoRender`. Over a page that scrolls, pass `wheel: 'page'`
+so a vertical swipe still scrolls the page (see [Mouse and trackpad](../../guides/interaction/)).
 
 ## Hand it candles
 

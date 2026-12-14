@@ -189,6 +189,37 @@ pub fn scrollbar_geometry(width: f64, height: f64) -> ScrollbarGeometry {
     }
 }
 
+/// Eine Achsenzone, auf der Rad und Ziehen die Skala statt des Ausschnitts ändern.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AxisZone {
+    /// Preisachse rechts neben der Haupt-Pane.
+    Price,
+    /// Zeitachse unten, ohne die Zeitleiste darüber.
+    Time,
+}
+
+/// Welche Achse liegt unter `(x, y)`? Dieselbe Geometrie wie `render_axes`.
+///
+/// Die Zeitachse läuft über die volle Breite und hat im Eck Vorrang. Die
+/// Preisachsen der Indikator-Panes zählen nicht: ihre Wertebereiche folgen den
+/// Daten und lassen sich nicht von Hand skalieren.
+pub fn axis_zone_at(
+    width: f64,
+    height: f64,
+    indicator_panes: &[IndicatorPane],
+    x: f64,
+    y: f64,
+) -> Option<AxisZone> {
+    if y >= height - TIME_AXIS_HEIGHT_PX && y <= height {
+        return Some(AxisZone::Time);
+    }
+    let main_height = main_chart_height(indicator_panes, height);
+    if x >= width - PRICE_AXIS_WIDTH_PX && x <= width && y >= 0.0 && y < main_height {
+        return Some(AxisZone::Price);
+    }
+    None
+}
+
 /// Zeichnet die Zeitleiste.
 ///
 /// Zurückhaltend, solange der Zeiger woanders ist, und deutlich, sobald er sie

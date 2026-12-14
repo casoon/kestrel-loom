@@ -338,6 +338,16 @@ impl Viewport {
         };
     }
 
+    /// Zoomt um den rechten Rand — den neuesten sichtbaren Bar. Der Rand bleibt
+    /// stehen, nur der Anfang wandert (Zeitachse, wie bei TradingView).
+    pub fn zoom_right_edge(&mut self, factor: f64) {
+        let new_span = self.bars.span() * factor;
+        if !(MIN_VISIBLE_BARS..=MAX_VISIBLE_BARS).contains(&new_span) {
+            return;
+        }
+        self.bars.first = self.bars.last - new_span;
+    }
+
     // --- Koordinaten ---
 
     /// Bildschirm-x eines fraktionalen Bar-Index.
@@ -521,6 +531,19 @@ impl Viewport {
         let new_span = initial_bars.span() * scale_coeff;
 
         self.set_bars(center - new_span / 2.0, center + new_span / 2.0);
+    }
+
+    /// Wie [`Self::apply_time_scale`], hält aber den rechten Rand fest.
+    pub fn apply_time_scale_right_edge(
+        &mut self,
+        start_x: f64,
+        current_x: f64,
+        initial_bars: &BarRange,
+    ) {
+        let padding = (self.plot_width() - 1.0) * 0.2;
+        let scale_coeff = ((start_x.max(0.0) + padding) / (current_x.max(0.0) + padding)).max(0.1);
+        self.bars = *initial_bars;
+        self.zoom_right_edge(scale_coeff);
     }
 }
 

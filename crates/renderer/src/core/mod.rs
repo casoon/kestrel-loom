@@ -45,7 +45,7 @@ pub use chart_state::{
     ChartOptions, ChartState, CrosshairState, InteractionState, MagnetMode, Palette,
 };
 pub use config::ChartConfig;
-pub use events::{EventHandler, KeyboardEvent, MouseButton, MouseEvent, TouchEvent};
+pub use events::{EventHandler, KeyboardEvent, MouseButton, MouseEvent, TouchEvent, WheelMode};
 pub use footprint::{FootprintCandle, FootprintConfig, FootprintLevel, FootprintRenderer};
 pub use generator::{
     CandleGenerator, GeneratorConfig, MarketType, Scenario, Trend, VolatilityRegime,

@@ -1,11 +1,27 @@
 //! Event System - Handle mouse/touch interactions (pan, zoom, click)
 
 use super::chart_renderer::scrollbar_geometry;
-use super::chart_renderer::IndicatorPane;
+use super::chart_renderer::{axis_zone_at, AxisZone, IndicatorPane};
 use super::chart_state::{ChartState, InteractionState};
 use super::pane_resize::{reset_pane_heights, separator_at, PaneDrag};
 use super::scrollbar::ScrollbarHit;
-use super::wheel::{WheelGesture, WheelInput, WheelInterpreter};
+use super::wheel::{zoom_factor, WheelGesture, WheelInput, WheelInterpreter};
+
+/// Wem das Rad über dem Plot gehört.
+///
+/// Auf den Achsen verbraucht der Chart das Rad immer; der Modus betrifft nur
+/// die Zeichenfläche.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum WheelMode {
+    /// Der Chart verbraucht jedes Rad-Ereignis: senkrechtes Wischen und Pinch
+    /// zoomen die Zeit, waagrechtes Wischen verschiebt.
+    #[default]
+    Chart,
+    /// Für Seiten, die scrollen: über dem Plot gehört dem Chart nur Zoom
+    /// (⌘/Strg oder Pinch) und waagrechtes Wischen, senkrechtes Wischen
+    /// scrollt die Seite.
+    Page,
+}
 
 /// Mouse button enumeration
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -66,6 +82,9 @@ pub enum KeyboardEvent {
     KeyUp { key: String },
 }
 
+/// Wie lange im Seitenmodus ein Ereignis noch zur begonnenen Geste gehört.
+const WHEEL_LATCH_MS: f64 = 200.0;
+
 /// Nachlauf einer Touch-Wischgeste: Geschwindigkeit in Pixel je Millisekunde.
 ///
 /// Ein Finger auf dem Touchscreen hat keinen System-Nachlauf. Auf dem Rad gibt es
@@ -116,6 +135,12 @@ pub struct EventHandler {
     /// Der Klick hat ein Werkzeug gesetzt oder gegriffen: den Doppelklick, der
     /// ihm folgt, nicht als „Ansicht zurücksetzen“ deuten.
     swallow_double_click: bool,
+    /// Wem das Rad über dem Plot gehört.
+    wheel_mode: WheelMode,
+    /// Im Modus [`WheelMode::Page`]: bis dahin gehört ein Ereignis noch zur
+    /// begonnenen Geste, auch wenn es schräg ist — sonst fiele ein leicht
+    /// schräger Wisch mittendrin an die Seite.
+    page_gesture_until: f64,
 }
 
 impl EventHandler {
@@ -135,6 +160,8 @@ impl EventHandler {
             touch_vy: 0.0,
             pane_drag: None,
             swallow_double_click: false,
+            wheel_mode: WheelMode::default(),
+            page_gesture_until: 0.0,
         }
     }
 
@@ -192,6 +219,12 @@ impl EventHandler {
         self.touch_vy = 0.0;
     }
 
+    /// Stellt ein, wem das Rad über dem Plot gehört.
+    pub fn set_wheel_mode(&mut self, mode: WheelMode) {
+        self.wheel_mode = mode;
+        self.page_gesture_until = 0.0;
+    }
+
     /// Handle mouse event and update chart state
     pub fn handle_mouse_event(&mut self, event: MouseEvent, state: &mut ChartState) {
         self.handle_mouse_event_with_panes(event, state, &mut []);
@@ -216,7 +249,7 @@ impl EventHandler {
                 self.handle_mouse_move(x, y, state, panes);
             }
             MouseEvent::Wheel(input) => {
-                self.handle_wheel(input, state);
+                self.handle_wheel(input, state, panes);
             }
             MouseEvent::Leave => {
                 self.handle_mouse_leave(state);
@@ -233,6 +266,12 @@ impl EventHandler {
             return None;
         }
         separator_at(panes, f64::from(state.viewport.dimensions.height), y)
+    }
+
+    /// Die Achse unter `(x, y)`.
+    fn axis_under(state: &ChartState, panes: &[IndicatorPane], x: f64, y: f64) -> Option<AxisZone> {
+        let dims = &state.viewport.dimensions;
+        axis_zone_at(f64::from(dims.width), f64::from(dims.height), panes, x, y)
     }
 
     /// Cursor-Form an dieser Stelle: Größenänderung über einer Trennlinie, Greifhand
@@ -253,6 +292,18 @@ impl EventHandler {
         }
         if Self::separator_under(state, panes, y).is_some() {
             return Some("row-resize");
+        }
+        // Über den Achsen ändert Ziehen die Skala — auch während des Ziehens, wenn
+        // der Zeiger die Achse verlässt.
+        match state.interaction {
+            InteractionState::ScalingPrice { .. } => return Some("ns-resize"),
+            InteractionState::ScalingTime { .. } => return Some("ew-resize"),
+            _ => {}
+        }
+        match Self::axis_under(state, panes, x, y) {
+            Some(AxisZone::Price) => return Some("ns-resize"),
+            Some(AxisZone::Time) => return Some("ew-resize"),
+            None => {}
         }
         state.tool_cursor(x, y)
     }
@@ -282,6 +333,25 @@ impl EventHandler {
         if let Some(separator) = Self::separator_under(state, panes, y) {
             self.pane_drag = Some(PaneDrag::begin(panes, separator, y));
             return;
+        }
+
+        // Die Achsen: Ziehen skaliert Preis (Höhe) oder Zeit (Breite).
+        match Self::axis_under(state, panes, x, y) {
+            Some(AxisZone::Price) => {
+                state.interaction = InteractionState::ScalingPrice {
+                    start_y: state.viewport.start_price_scale(y),
+                    initial_price_range: state.viewport.price,
+                };
+                return;
+            }
+            Some(AxisZone::Time) => {
+                state.interaction = InteractionState::ScalingTime {
+                    start_x: x,
+                    initial_bars: state.viewport.bars(),
+                };
+                return;
+            }
+            None => {}
         }
 
         // Ein bereitliegendes Werkzeug setzt, sonst greift ein Anker oder eine
@@ -362,6 +432,35 @@ impl EventHandler {
         }
     }
 
+    /// Führt ein laufendes Ziehen an einer Achse fort. Gibt `true`, wenn eines läuft.
+    fn drag_axis(&mut self, x: f64, y: f64, state: &mut ChartState) -> bool {
+        match state.interaction {
+            InteractionState::ScalingPrice {
+                start_y,
+                initial_price_range,
+            } => {
+                state
+                    .viewport
+                    .apply_price_scale(start_y, y, &initial_price_range);
+                // Von Hand skaliert: die Auto-Skalierung zöge es sonst zurück.
+                state.viewport.price_locked = true;
+                state.mark_dirty();
+                true
+            }
+            InteractionState::ScalingTime {
+                start_x,
+                initial_bars,
+            } => {
+                state
+                    .viewport
+                    .apply_time_scale_right_edge(start_x, x, &initial_bars);
+                state.mark_dirty();
+                true
+            }
+            _ => false,
+        }
+    }
+
     fn handle_mouse_up(&mut self, _x: f64, _y: f64, button: MouseButton, state: &mut ChartState) {
         if button == MouseButton::Left {
             self.is_dragging = false;
@@ -381,6 +480,11 @@ impl EventHandler {
         if let Some(drag) = &self.pane_drag {
             drag.apply(panes, f64::from(state.viewport.dimensions.height), y);
             state.mark_dirty();
+            return;
+        }
+
+        if self.drag_axis(x, y, state) {
+            state.update_crosshair(x, y);
             return;
         }
 
@@ -411,27 +515,70 @@ impl EventHandler {
         }
     }
 
-    fn handle_wheel(&mut self, input: WheelInput, state: &mut ChartState) {
-        let Some(gesture) = self.wheel.interpret(input) else {
-            return;
-        };
+    /// Rad-Ereignis. Antwort: hat der Chart es verbraucht? Nur dann darf die
+    /// Einbindung `preventDefault` rufen — sonst scrollt die Seite weiter.
+    pub fn handle_wheel(
+        &mut self,
+        input: WheelInput,
+        state: &mut ChartState,
+        panes: &[IndicatorPane],
+    ) -> bool {
+        let zone = Self::axis_under(state, panes, input.x, input.y);
 
-        match gesture {
-            WheelGesture::Zoom { factor, center_x } => {
-                self.stop_momentum();
+        // Seitenmodus: über dem Plot nur Zoom und waagrechtes Wischen. Der Rest
+        // — senkrechtes Wischen, das Rad ohne Taste — bleibt der Seite.
+        let page_plot = zone.is_none() && self.wheel_mode == WheelMode::Page;
+        if page_plot {
+            let horizontal = input.delta_x.abs() > input.delta_y.abs() * 2.0;
+            let in_gesture = input.timestamp_ms < self.page_gesture_until;
+            if !(input.ctrl_key || horizontal || in_gesture) {
+                return false;
+            }
+            self.page_gesture_until = input.timestamp_ms + WHEEL_LATCH_MS;
+        }
+
+        let Some(gesture) = self.wheel.interpret(input) else {
+            return true;
+        };
+        self.stop_momentum();
+
+        match (zone, gesture) {
+            (Some(AxisZone::Price), WheelGesture::Zoom { factor, .. }) => state.scale_price(factor),
+            (Some(AxisZone::Price), WheelGesture::Pan { delta_y, .. }) => {
+                if delta_y != 0.0 {
+                    state.scale_price(zoom_factor(delta_y));
+                }
+            }
+            (Some(AxisZone::Time), WheelGesture::Zoom { factor, .. }) => {
+                state.zoom_time_right_edge(factor);
+            }
+            (Some(AxisZone::Time), WheelGesture::Pan { delta_x, delta_y }) => {
+                let delta = if delta_x.abs() > delta_y.abs() {
+                    delta_x
+                } else {
+                    delta_y
+                };
+                if delta != 0.0 {
+                    state.zoom_time_right_edge(zoom_factor(delta));
+                }
+            }
+            (None, WheelGesture::Zoom { factor, center_x }) => {
                 state.zoom(factor, Some(center_x.max(0.0) as u32));
             }
-            WheelGesture::Pan { delta_x, .. } => {
-                // Nur die Zeitachse: Preis verschiebt man durch Ziehen oder an der
-                // Preisachse. Ein Wisch nach oben oder unten hat auf dem Trackpad
-                // nie die Absicht, den Preisbereich zu verschieben — und sperrte
-                // ihn dabei (`price_locked`). Einen eigenen Nachlauf gibt es nicht:
-                // macOS liefert das Ausrollen als weitere Rad-Ereignisse selbst.
-                self.momentum = None;
-                // Rad-Deltas zeigen in die Gegenrichtung des Ziehens.
+            (None, WheelGesture::Pan { delta_x, delta_y }) => {
+                // Rad-Deltas zeigen in die Gegenrichtung des Ziehens. Einen eigenen
+                // Nachlauf gibt es nicht: macOS liefert das Ausrollen als weitere
+                // Rad-Ereignisse selbst.
                 self.pan_by(-delta_x, 0.0, state);
+                // Senkrechtes Wischen zoomt die Zeit um den Zeiger, wie Pinch —
+                // der Preisbereich bleibt unberührt (und entsperrt). Preis
+                // skaliert man an der Preisachse.
+                if delta_y != 0.0 && !page_plot {
+                    state.zoom(zoom_factor(delta_y), Some(input.x.max(0.0) as u32));
+                }
             }
         }
+        true
     }
 
     fn handle_mouse_leave(&mut self, state: &mut ChartState) {
@@ -444,7 +591,7 @@ impl EventHandler {
 
     fn handle_double_click(
         &mut self,
-        _x: f64,
+        x: f64,
         y: f64,
         state: &mut ChartState,
         panes: &mut [IndicatorPane],
@@ -460,6 +607,11 @@ impl EventHandler {
             state.mark_dirty();
             return;
         }
+        // Auf der Preisachse: Auto-Skalierung wieder ein.
+        if Self::axis_under(state, panes, x, y) == Some(AxisZone::Price) {
+            state.reset_price_scale();
+            return;
+        }
         // Reset view to fit all data — inklusive Preissperre, die ein
         // vertikales Verschieben gesetzt haben kann.
         state.reset_view();
@@ -467,6 +619,18 @@ impl EventHandler {
 
     /// Handle touch event (for mobile support)
     pub fn handle_touch_event(&mut self, event: TouchEvent, state: &mut ChartState) {
+        self.handle_touch_event_with_panes(event, state, &[]);
+    }
+
+    /// Wie [`Self::handle_touch_event`], mit den Panes für die Achsenzonen: ein Pinch
+    /// über der Preisachse skaliert den Preis, über der Zeitachse die Zeit am rechten
+    /// Rand, sonst zoomt er die Zeit um die Fingermitte.
+    pub fn handle_touch_event_with_panes(
+        &mut self,
+        event: TouchEvent,
+        state: &mut ChartState,
+        panes: &[IndicatorPane],
+    ) {
         match event {
             TouchEvent::Start { x, y, timestamp_ms } => {
                 self.stop_momentum();
@@ -516,12 +680,19 @@ impl EventHandler {
                 }
             }
             TouchEvent::Pinch {
-                center_x, scale, ..
+                center_x,
+                center_y,
+                scale,
+                ..
             } => {
                 if scale.is_finite() && scale > 0.0 {
                     self.stop_momentum();
                     // Finger auseinanderziehen (scale > 1) zoomt hinein.
-                    state.zoom(1.0 / scale, Some(center_x.max(0.0) as u32));
+                    match Self::axis_under(state, panes, center_x, center_y) {
+                        Some(AxisZone::Price) => state.scale_price(1.0 / scale),
+                        Some(AxisZone::Time) => state.zoom_time_right_edge(1.0 / scale),
+                        None => state.zoom(1.0 / scale, Some(center_x.max(0.0) as u32)),
+                    }
                 }
             }
             TouchEvent::Cancel => {
@@ -1112,5 +1283,389 @@ mod tests {
             &mut state,
         );
         assert!(state.is_dirty());
+    }
+
+    // --- Achsen: Rad, Ziehen, Doppelklick, Cursor ---
+
+    /// Plot: weit weg von beiden Achsen. Preisachse: x >= 736. Zeitachse: y >= 580.
+    const PLOT: (f64, f64) = (400.0, 300.0);
+    const PRICE_AXIS: (f64, f64) = (780.0, 300.0);
+    const TIME_AXIS: (f64, f64) = (400.0, 590.0);
+
+    fn swipe(at: (f64, f64), delta_x: f64, delta_y: f64, ts: f64) -> WheelInput {
+        WheelInput {
+            x: at.0,
+            y: at.1,
+            delta_x,
+            delta_y,
+            ctrl_key: false,
+            delta_mode: 0,
+            timestamp_ms: ts,
+        }
+    }
+
+    fn pinch(at: (f64, f64), delta_y: f64, ts: f64) -> WheelInput {
+        WheelInput {
+            ctrl_key: true,
+            ..swipe(at, 0.0, delta_y, ts)
+        }
+    }
+
+    fn span(state: &ChartState) -> f64 {
+        state.viewport.bars().span()
+    }
+
+    fn price_span(state: &ChartState) -> f64 {
+        state.viewport.price.max - state.viewport.price.min
+    }
+
+    fn down(handler: &mut EventHandler, state: &mut ChartState, at: (f64, f64)) {
+        handler.handle_mouse_event(
+            MouseEvent::Down {
+                x: at.0,
+                y: at.1,
+                button: MouseButton::Left,
+            },
+            state,
+        );
+    }
+
+    fn up(handler: &mut EventHandler, state: &mut ChartState, at: (f64, f64)) {
+        handler.handle_mouse_event(
+            MouseEvent::Up {
+                x: at.0,
+                y: at.1,
+                button: MouseButton::Left,
+            },
+            state,
+        );
+    }
+
+    #[test]
+    fn a_vertical_swipe_over_the_plot_zooms_time_and_spares_the_price() {
+        let mut handler = EventHandler::new();
+        let mut state = fitted_state();
+        let (span_before, price_before) = (span(&state), state.viewport.price);
+
+        // Nach oben wischen (negatives Delta) zoomt hinein, wie das Rad.
+        for step in 0..10 {
+            assert!(handler.handle_wheel(
+                swipe(PLOT, 0.0, -8.0, f64::from(step) * 16.0),
+                &mut state,
+                &[]
+            ));
+        }
+        assert!(span(&state) < span_before);
+        assert_eq!(state.viewport.price, price_before);
+        assert!(!state.viewport.price_locked);
+    }
+
+    #[test]
+    fn the_plot_zoom_keeps_the_bar_under_the_pointer() {
+        let mut handler = EventHandler::new();
+        let mut state = fitted_state();
+        let bar = state.viewport.x_to_bar(PLOT.0);
+        handler.handle_wheel(swipe(PLOT, 0.0, -40.0, 0.0), &mut state, &[]);
+        assert!((state.viewport.x_to_bar(PLOT.0) - bar).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_swipe_over_the_price_axis_scales_the_price_and_locks_it() {
+        let mut handler = EventHandler::new();
+        let mut state = fitted_state();
+        let (span_before, price_before) = (span(&state), price_span(&state));
+
+        // Nach unten wischen streckt den Bereich: die Kerzen werden flacher.
+        assert!(handler.handle_wheel(swipe(PRICE_AXIS, 0.0, 30.0, 0.0), &mut state, &[]));
+        assert!(price_span(&state) > price_before);
+        assert!(state.viewport.price_locked);
+        assert_eq!(span(&state), span_before, "die Zeit bleibt");
+
+        // Nach oben wischen zieht ihn wieder zusammen.
+        let widened = price_span(&state);
+        handler.handle_wheel(swipe(PRICE_AXIS, 0.0, -60.0, 400.0), &mut state, &[]);
+        assert!(price_span(&state) < widened);
+    }
+
+    #[test]
+    fn a_pinch_and_a_wheel_notch_over_the_price_axis_scale_the_price() {
+        let mut handler = EventHandler::new();
+        let mut state = fitted_state();
+        let before = price_span(&state);
+        assert!(handler.handle_wheel(pinch(PRICE_AXIS, -10.0, 0.0), &mut state, &[]));
+        let after_pinch = price_span(&state);
+        assert!(after_pinch < before);
+
+        handler.handle_wheel(
+            WheelInput::wheel(PRICE_AXIS.0, PRICE_AXIS.1, 100.0, 1000.0),
+            &mut state,
+            &[],
+        );
+        assert!(price_span(&state) > after_pinch);
+    }
+
+    #[test]
+    fn a_horizontal_swipe_over_the_price_axis_is_consumed_but_changes_nothing() {
+        let mut handler = EventHandler::new();
+        let mut state = fitted_state();
+        let (bars, price) = (state.viewport.bars(), state.viewport.price);
+        assert!(handler.handle_wheel(swipe(PRICE_AXIS, 12.0, 0.0, 0.0), &mut state, &[]));
+        assert_eq!(state.viewport.bars(), bars);
+        assert_eq!(state.viewport.price, price);
+        assert!(!state.viewport.price_locked);
+    }
+
+    #[test]
+    fn a_swipe_over_the_time_axis_zooms_around_the_right_edge() {
+        let mut handler = EventHandler::new();
+        let mut state = fitted_state();
+        let last = state.viewport.bars().last;
+        let price = state.viewport.price;
+        let before = span(&state);
+
+        // Senkrecht und waagrecht skalieren beide die Breite.
+        assert!(handler.handle_wheel(swipe(TIME_AXIS, 0.0, -30.0, 0.0), &mut state, &[]));
+        let zoomed_in = span(&state);
+        assert!(zoomed_in < before);
+        assert!(handler.handle_wheel(swipe(TIME_AXIS, 40.0, 0.0, 500.0), &mut state, &[]));
+        assert!(span(&state) > zoomed_in);
+        assert_eq!(state.viewport.bars().last, last);
+        assert_eq!(state.viewport.price, price);
+    }
+
+    #[test]
+    fn page_mode_leaves_a_vertical_swipe_over_the_plot_to_the_page() {
+        let mut handler = EventHandler::new();
+        handler.set_wheel_mode(WheelMode::Page);
+        let mut state = fitted_state();
+        let bars = state.viewport.bars();
+
+        assert!(!handler.handle_wheel(swipe(PLOT, 0.0, -8.0, 0.0), &mut state, &[]));
+        assert!(!handler.handle_wheel(
+            WheelInput::wheel(PLOT.0, PLOT.1, 100.0, 50.0),
+            &mut state,
+            &[]
+        ));
+        assert_eq!(state.viewport.bars(), bars);
+    }
+
+    #[test]
+    fn page_mode_still_takes_pinch_and_horizontal_swipes_over_the_plot() {
+        let mut handler = EventHandler::new();
+        handler.set_wheel_mode(WheelMode::Page);
+        let mut state = fitted_state();
+
+        let before = span(&state);
+        assert!(handler.handle_wheel(pinch(PLOT, -20.0, 0.0), &mut state, &[]));
+        assert!(span(&state) < before);
+
+        let start = state.viewport.bars().first;
+        assert!(handler.handle_wheel(swipe(PLOT, 10.0, 1.0, 1000.0), &mut state, &[]));
+        assert!(state.viewport.bars().first > start);
+
+        // Eine begonnene Geste bleibt beim Chart, auch wenn sie schräg wird —
+        // und zoomt dabei nicht, sie verschiebt nur.
+        let spanned = span(&state);
+        assert!(handler.handle_wheel(swipe(PLOT, 6.0, 5.0, 1016.0), &mut state, &[]));
+        assert!((span(&state) - spanned).abs() < 1e-9);
+    }
+
+    #[test]
+    fn page_mode_axes_consume_the_wheel() {
+        let mut handler = EventHandler::new();
+        handler.set_wheel_mode(WheelMode::Page);
+        let mut state = fitted_state();
+        let before = price_span(&state);
+
+        assert!(handler.handle_wheel(swipe(PRICE_AXIS, 0.0, 20.0, 0.0), &mut state, &[]));
+        assert!(price_span(&state) > before);
+        let time_before = span(&state);
+        assert!(handler.handle_wheel(swipe(TIME_AXIS, 0.0, 20.0, 400.0), &mut state, &[]));
+        assert!(span(&state) > time_before);
+    }
+
+    #[test]
+    fn dragging_the_price_axis_scales_the_price_and_locks_it() {
+        let mut handler = EventHandler::new();
+        let mut state = fitted_state();
+        let (bars, before) = (state.viewport.bars(), price_span(&state));
+
+        down(&mut handler, &mut state, PRICE_AXIS);
+        assert!(matches!(
+            state.interaction,
+            InteractionState::ScalingPrice { .. }
+        ));
+        // Ohne Bewegung bleibt alles, wie es war (der Doppelklick beginnt so).
+        assert!(!state.viewport.price_locked);
+
+        handler.handle_mouse_event(
+            MouseEvent::Move {
+                x: PRICE_AXIS.0,
+                y: PRICE_AXIS.1 + 80.0,
+            },
+            &mut state,
+        );
+        assert_ne!(price_span(&state), before);
+        assert!(state.viewport.price_locked);
+        assert_eq!(state.viewport.bars(), bars, "die Zeit bleibt");
+
+        up(&mut handler, &mut state, PRICE_AXIS);
+        assert_eq!(state.interaction, InteractionState::Idle);
+    }
+
+    #[test]
+    fn dragging_the_time_axis_scales_the_width_at_the_right_edge() {
+        let mut handler = EventHandler::new();
+        let mut state = fitted_state();
+        let (last, price, before) = (
+            state.viewport.bars().last,
+            state.viewport.price,
+            span(&state),
+        );
+
+        down(&mut handler, &mut state, TIME_AXIS);
+        assert!(matches!(
+            state.interaction,
+            InteractionState::ScalingTime { .. }
+        ));
+        handler.handle_mouse_event(
+            MouseEvent::Move {
+                x: TIME_AXIS.0 + 100.0,
+                y: TIME_AXIS.1,
+            },
+            &mut state,
+        );
+        assert!(span(&state) < before, "nach rechts ziehen zoomt hinein");
+        assert_eq!(state.viewport.bars().last, last);
+        assert_eq!(state.viewport.price, price);
+
+        up(&mut handler, &mut state, TIME_AXIS);
+        assert_eq!(state.interaction, InteractionState::Idle);
+        // Der Zug hat nichts verschoben: kein Pan, keine Preissperre.
+        assert!(!state.viewport.price_locked);
+    }
+
+    #[test]
+    fn a_double_click_on_the_price_axis_turns_auto_scale_back_on() {
+        let mut handler = EventHandler::new();
+        let mut state = fitted_state();
+        let fitted = state.viewport.price;
+
+        down(&mut handler, &mut state, PRICE_AXIS);
+        handler.handle_mouse_event(
+            MouseEvent::Move {
+                x: PRICE_AXIS.0,
+                y: PRICE_AXIS.1 - 90.0,
+            },
+            &mut state,
+        );
+        up(&mut handler, &mut state, PRICE_AXIS);
+        assert!(state.viewport.price_locked);
+        assert_ne!(state.viewport.price, fitted);
+
+        let bars = state.viewport.bars();
+        handler.handle_mouse_event(
+            MouseEvent::DoubleClick {
+                x: PRICE_AXIS.0,
+                y: PRICE_AXIS.1,
+            },
+            &mut state,
+        );
+        assert!(!state.viewport.price_locked);
+        assert_eq!(
+            state.viewport.price, fitted,
+            "auf den Ausschnitt eingepasst"
+        );
+        assert_eq!(state.viewport.bars(), bars, "die Zeit bleibt");
+    }
+
+    #[test]
+    fn a_double_click_on_the_time_axis_fits_the_view() {
+        let mut handler = EventHandler::new();
+        let mut state = fitted_state();
+        state.set_bars(10.0, 50.0);
+        handler.handle_mouse_event(
+            MouseEvent::DoubleClick {
+                x: TIME_AXIS.0,
+                y: TIME_AXIS.1,
+            },
+            &mut state,
+        );
+        assert!(span(&state) > 150.0);
+    }
+
+    #[test]
+    fn the_cursor_names_the_axis_under_the_pointer() {
+        let handler = EventHandler::new();
+        let state = fitted_state();
+        let cursor = |at: (f64, f64)| handler.cursor_at(at.0, at.1, &state, &[]);
+        assert_eq!(cursor(PRICE_AXIS), Some("ns-resize"));
+        assert_eq!(cursor(TIME_AXIS), Some("ew-resize"));
+        assert_eq!(cursor(PLOT), None);
+    }
+
+    #[test]
+    fn the_cursor_keeps_its_shape_while_an_axis_is_dragged() {
+        let mut handler = EventHandler::new();
+        let mut state = fitted_state();
+        down(&mut handler, &mut state, PRICE_AXIS);
+        assert_eq!(
+            handler.cursor_at(PLOT.0, PLOT.1, &state, &[]),
+            Some("ns-resize")
+        );
+    }
+
+    #[test]
+    fn a_click_on_an_axis_does_not_pan() {
+        let mut handler = EventHandler::new();
+        let mut state = fitted_state();
+        let bars = state.viewport.bars();
+        down(&mut handler, &mut state, PRICE_AXIS);
+        assert!(!handler.is_dragging);
+        up(&mut handler, &mut state, PRICE_AXIS);
+        assert_eq!(state.viewport.bars(), bars);
+    }
+
+    #[test]
+    fn a_pinch_over_the_axes_scales_them_and_elsewhere_zooms_time() {
+        let mut handler = EventHandler::new();
+        let mut state = fitted_state();
+        let pinch_at = |at: (f64, f64), scale: f64| TouchEvent::Pinch {
+            center_x: at.0,
+            center_y: at.1,
+            scale,
+            timestamp_ms: 0.0,
+        };
+
+        let price = price_span(&state);
+        handler.handle_touch_event(pinch_at(PRICE_AXIS, 2.0), &mut state);
+        assert!((price_span(&state) - price / 2.0).abs() < 1e-9);
+        assert!(state.viewport.price_locked);
+
+        let (before, last) = (span(&state), state.viewport.bars().last);
+        handler.handle_touch_event(pinch_at(TIME_AXIS, 2.0), &mut state);
+        assert!((span(&state) - before / 2.0).abs() < 1e-9);
+        assert_eq!(state.viewport.bars().last, last);
+
+        let before = span(&state);
+        let price = price_span(&state);
+        handler.handle_touch_event(pinch_at(PLOT, 2.0), &mut state);
+        assert!(span(&state) < before);
+        assert_eq!(price_span(&state), price);
+    }
+
+    #[test]
+    fn indicator_pane_columns_are_not_price_axes() {
+        use std::collections::HashMap;
+        let panes = vec![IndicatorPane::new("p", "rsi", HashMap::new(), 0.3).unwrap()];
+        let state = fitted_state();
+        let handler = EventHandler::new();
+        // Main-Pane endet bei 70 % der Höhe (420 px); darunter gehört die Spalte
+        // der Indikator-Pane.
+        assert_eq!(
+            handler.cursor_at(780.0, 300.0, &state, &panes),
+            Some("ns-resize")
+        );
+        assert_eq!(handler.cursor_at(780.0, 500.0, &state, &panes), None);
     }
 }
