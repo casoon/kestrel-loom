@@ -856,8 +856,7 @@ fn chart_price_at(chart: &WasmChart, y: f64) -> f64 {
     max - (max - min) * y / 400.0
 }
 
-// ========== Schnappschüsse ===}
-
+// ========== Schnappschüsse ==========
 
 /// Der Chart der Fassade und die Beschreibung für `renderSvg` bauen denselben Zustand
 /// auf — das Bild muss Zeichen für Zeichen dasselbe sein.
@@ -897,7 +896,8 @@ fn a_snapshot_does_not_swallow_the_next_canvas_frame() {
         chart.is_dirty(),
         "der Canvas hat den Frame noch nicht gezeichnet"
     );
-=======
+}
+
 #[wasm_bindgen_test]
 fn the_price_format_round_trips_and_rejects_invalid_values() {
     let mut chart = chart_with_data(20);
