@@ -15,6 +15,40 @@ pub enum MagnetMode {
     Strong,
 }
 
+/// Preisformat eines Instruments. Beides leer = automatisch: die Achse nimmt die
+/// Stellen aus dem Markenabstand, Fadenkreuz, letzter Kurs und Preislinien die aus den
+/// geladenen Daten.
+#[derive(Debug, Clone, Copy, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PriceFormat {
+    /// Feste Nachkommastellen aller Preisbeschriftungen.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub decimals: Option<usize>,
+    /// Kleinste Preisstufe (z. B. `0.25` bei Futures): Marken und Fadenkreuz rasten
+    /// auf Vielfache. Ohne `decimals` ergeben sich die Stellen aus ihr.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tick_size: Option<f64>,
+}
+
+impl PriceFormat {
+    /// Prüft das Format: höchstens 8 Stellen, Tick-Größe endlich und größer null.
+    pub fn validate(&self) -> Result<(), String> {
+        if self
+            .decimals
+            .is_some_and(|d| d > crate::utils::ticks::MAX_DECIMALS)
+        {
+            return Err(format!(
+                "decimals höchstens {}",
+                crate::utils::ticks::MAX_DECIMALS
+            ));
+        }
+        if self.tick_size.is_some_and(|t| !(t.is_finite() && t > 0.0)) {
+            return Err("tickSize muss größer als 0 sein".to_string());
+        }
+        Ok(())
+    }
+}
+
 /// Chart configuration
 #[derive(Debug, Clone)]
 pub struct ChartOptions {
@@ -252,6 +286,10 @@ pub struct ChartState {
     /// Preislinien, vom Einbettenden gesetzt; ziehbare melden ihre Bewegung über
     /// [`ChartState::take_price_line_events`].
     pub price_lines: Vec<super::annotations::PriceLine>,
+    /// Preisformat des Instruments (`view.priceFormat`).
+    pub price_format: PriceFormat,
+    /// Größte Stellenzahl der geladenen OHLC-Werte, höchstens 8.
+    data_decimals: usize,
     pub(super) price_line_drag: Option<super::annotations::PriceLineDrag>,
     pub(super) price_line_events: Vec<super::annotations::PriceLineEvent>,
     dirty: bool,
@@ -277,6 +315,8 @@ impl ChartState {
             magnet_mode: MagnetMode::Off,
             markers: Vec::new(),
             price_lines: Vec::new(),
+            price_format: PriceFormat::default(),
+            data_decimals: 0,
             price_line_drag: None,
             price_line_events: Vec::new(),
             dirty: true,
@@ -300,9 +340,45 @@ impl ChartState {
         &self.candles
     }
 
+    /// Setzt das Preisformat; bei einem ungültigen bleibt das bisherige.
+    pub fn set_price_format(&mut self, format: PriceFormat) -> Result<(), String> {
+        format.validate()?;
+        self.price_format = format;
+        self.mark_dirty();
+        Ok(())
+    }
+
+    /// Stellenzahl des Instruments, abgeleitet aus den geladenen OHLC-Werten.
+    pub fn data_decimals(&self) -> usize {
+        self.data_decimals
+    }
+
+    fn candle_decimals(candle: &Candle, so_far: usize) -> usize {
+        let mut decimals = so_far;
+        for value in [candle.o, candle.h, candle.l, candle.c] {
+            if decimals >= crate::utils::ticks::MAX_DECIMALS {
+                break;
+            }
+            decimals = decimals.max(crate::utils::ticks::decimals_of(value));
+        }
+        decimals
+    }
+
+    fn note_precision(&mut self, candle: &Candle) {
+        self.data_decimals = Self::candle_decimals(candle, self.data_decimals);
+    }
+
+    fn recompute_precision(&mut self) {
+        self.data_decimals = self
+            .candles
+            .iter()
+            .fold(0, |acc, candle| Self::candle_decimals(candle, acc));
+    }
+
     /// Set candle data and auto-fit viewport
     pub fn set_candles(&mut self, candles: Vec<Candle>) {
         self.candles = candles;
+        self.recompute_precision();
         self.viewport.sync_bars(&self.candles);
         if !self.candles.is_empty() {
             self.fit_to_data();
@@ -328,6 +404,7 @@ impl ChartState {
         let following = bars.last >= old_count - 1.0;
 
         self.candles = candles;
+        self.recompute_precision();
         self.viewport.sync_bars(&self.candles);
 
         let new_count = self.viewport.bar_count() as f64;
@@ -365,6 +442,7 @@ impl ChartState {
     /// Add a single candle (for real-time updates)
     pub fn add_candle(&mut self, candle: Candle) {
         let time = candle.time;
+        self.note_precision(&candle);
         // Check if we should update the last candle or add a new one
         if let Some(last) = self.candles.last_mut() {
             if last.time == candle.time {

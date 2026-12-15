@@ -541,6 +541,28 @@ impl WasmChart {
         self.state.mark_dirty();
     }
 
+    /// Setzt das Preisformat des Instruments: JSON `{ decimals?, tickSize? }` oder `null`
+    /// für automatisch. Bei einem ungültigen Format bleibt das bisherige.
+    #[wasm_bindgen(js_name = setPriceFormat)]
+    pub fn set_price_format(&mut self, format_json: &str) -> Result<(), JsValue> {
+        let format: Option<kestrel_loom::core::PriceFormat> = serde_json::from_str(format_json)
+            .map_err(|e| JsValue::from_str(&format!("Ungültiges Preisformat: {e}")))?;
+        self.state
+            .set_price_format(format.unwrap_or_default())
+            .map_err(|e| JsValue::from_str(&format!("Ungültiges Preisformat: {e}")))
+    }
+
+    /// Das gesetzte Preisformat als JSON; `null`, solange es automatisch ist.
+    #[wasm_bindgen(js_name = getPriceFormat)]
+    pub fn get_price_format(&self) -> String {
+        let format = self.state.price_format;
+        if format == kestrel_loom::core::PriceFormat::default() {
+            "null".to_string()
+        } else {
+            serde_json::to_string(&format).unwrap_or_else(|_| "null".to_string())
+        }
+    }
+
     /// Wechselt den Zeitrahmen (`"1m"`, `"5m"`, `"1h"`, …); danach die Kerzen dieses
     /// Zeitrahmens mit `setCandles` setzen.
     #[wasm_bindgen(js_name = setTimeframe)]

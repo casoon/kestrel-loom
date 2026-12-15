@@ -94,27 +94,40 @@ export async function createChart(canvas, options = {}) {
 
   await init();
 
-  const rect = canvas.getBoundingClientRect();
-  const chart = new WasmChart(rect.width || canvas.width, rect.height || canvas.height, timeframe);
+  // Die Layout-Größe des Canvas in CSS-Pixeln. Nicht `getBoundingClientRect()`: das
+  // liefert die Größe nach CSS-Transformationen — in einem Container, der gerade mit
+  // `scale()` einblendet oder verkleinert, wäre der Chart zu klein, und das Ende der
+  // Animation meldet der ResizeObserver nicht (die Layout-Größe ändert sich nie).
+  // Mit Beobachter-Eintrag zählt dessen Inhaltsbox (auch Bruchteile), sonst `clientWidth`.
+  const layoutSize = (entry) => {
+    const box = entry?.contentBoxSize;
+    const size = Array.isArray(box) ? box[0] : box;
+    if (size && size.inlineSize > 0) return [size.inlineSize, size.blockSize];
+    return [canvas.clientWidth, canvas.clientHeight];
+  };
+  const [initialWidth, initialHeight] = layoutSize();
+  const chart = new WasmChart(initialWidth || canvas.width, initialHeight || canvas.height, timeframe);
 
   // Zustand der Zeichenschleife (unten); hier oben, weil `applySize` sie schon
   // beim Einrichten weckt.
   let frame = null;
   let running = false;
 
-  const applySize = () => {
-    const r = canvas.getBoundingClientRect();
-    if (r.width < 1 || r.height < 1) return;
+  const applySize = (entry) => {
+    // Auf ganze CSS-Pixel runden: die Fassade nimmt ganze Zahlen und schnitte sonst
+    // den Bruchteil ab, sodass der Canvas einen Streifen kleiner als sein Platz wäre.
+    const [width, height] = layoutSize(entry).map(Math.round);
+    if (width < 1 || height < 1) return;
     // Vor dem Anhängen des Canvas legt nur der Zustand die Maße fest; danach setzt
     // der Renderer die Pixelgröße selbst, mit dem aktuellen Pixelverhältnis.
     // Beides hier zu tun, leerte den Canvas zweimal je Größenwechsel.
     // resize() markiert den Zustand als verändert.
     if (!attached) {
       const dpr = window.devicePixelRatio || 1;
-      canvas.width = Math.round(r.width * dpr);
-      canvas.height = Math.round(r.height * dpr);
+      canvas.width = Math.round(width * dpr);
+      canvas.height = Math.round(height * dpr);
     }
-    chart.resize(r.width, r.height);
+    chart.resize(width, height);
     wake();
   };
 
@@ -224,7 +237,11 @@ export async function createChart(canvas, options = {}) {
   };
   const local = (e) => {
     const r = canvas.getBoundingClientRect();
-    return [e.clientX - r.left, e.clientY - r.top];
+    // Unter einer CSS-Transformation (`scale`) ist das Rechteck kleiner oder größer
+    // als die Layout-Größe, in der der Chart rechnet.
+    const kx = r.width > 0 && canvas.clientWidth > 0 ? canvas.clientWidth / r.width : 1;
+    const ky = r.height > 0 && canvas.clientHeight > 0 ? canvas.clientHeight / r.height : 1;
+    return [(e.clientX - r.left) * kx, (e.clientY - r.top) * ky];
   };
   const distance = (a, b) => Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
   const midpoint = (a, b) => ({
@@ -320,7 +337,7 @@ export async function createChart(canvas, options = {}) {
 
   let observer = null;
   if (autoResize && typeof ResizeObserver !== 'undefined') {
-    observer = new ResizeObserver(applySize);
+    observer = new ResizeObserver((entries) => applySize(entries[entries.length - 1]));
     observer.observe(canvas);
     teardown.push(() => observer.disconnect());
   }
@@ -373,10 +390,17 @@ export async function createChart(canvas, options = {}) {
     wake();
     return result;
   };
+  // Reine Abfragen ändern nichts: sie wecken die Schleife nicht. Für `raw` gilt die
+  // Namenskonvention der Fassade (`get…`, `is…`, `has…`); für die Gruppen eine
+  // ausdrückliche Liste (`getters`, unten) — Funktionen, die lesen oder schreiben,
+  // je nach Argument (`view.timeframe`, `view.logScale`), bleiben wach.
+  const rawGetter = /^(get|is|has)[A-Z]/;
   const raw = new Proxy(chart, {
     get(target, key) {
       const value = target[key];
-      return typeof value === 'function' ? waking(value.bind(target)) : value;
+      if (typeof value !== 'function') return value;
+      const bound = value.bind(target);
+      return rawGetter.test(String(key)) ? bound : waking(bound);
     },
   });
   const api = {
@@ -398,7 +422,7 @@ export async function createChart(canvas, options = {}) {
 
     view: {
       fit: () => chart.fitToData(),
-      resize: applySize,
+      resize: () => applySize(),
       theme: (isDark) => chart.setTheme(isDark),
       // Eigene Farben zur Laufzeit; stellt `theme()` danach wieder auf Standard.
       palette: (colors) => chart.setPalette(JSON.stringify(colors)),
@@ -411,6 +435,20 @@ export async function createChart(canvas, options = {}) {
       scaleMode: (mode) => (mode === undefined ? chart.getScaleMode() : chart.setScaleMode(mode)),
       barSpacing: (px) => (px === undefined ? chart.getBarSpacing() : chart.setBarSpacing(px)),
       barWidthRatio: (ratio) => chart.setBarWidthRatio(ratio),
+      /**
+       * Preisformat des Instruments: `{ decimals?, tickSize? }`. `decimals` sind die
+       * Nachkommastellen aller Preisbeschriftungen (Achse, Fadenkreuz, letzter Kurs,
+       * Preislinien), `tickSize` die kleinste Preisstufe (z. B. `0.25` bei Futures):
+       * Marken und Fadenkreuz rasten auf Vielfache, die Stellen ergeben sich daraus,
+       * wenn `decimals` fehlt. `null` (oder `{}`) ist automatisch: die Achse folgt dem
+       * Markenabstand, Fadenkreuz, letzter Kurs und Preislinien den Stellen, die die
+       * geladenen Kurse haben (höchstens 8). Ohne Argument das gesetzte Format oder
+       * `null`. Ein ungültiges Format wirft, das alte bleibt.
+       */
+      priceFormat: (format) =>
+        format === undefined
+          ? parse(chart.getPriceFormat(), null)
+          : chart.setPriceFormat(JSON.stringify(format)),
       timezone: (offsetMinutes) =>
         offsetMinutes === undefined
           ? chart.getTimezoneOffset()
@@ -655,10 +693,20 @@ export async function createChart(canvas, options = {}) {
       chart.free();
     },
   };
-  for (const group of Object.values(api)) {
+  const getters = {
+    view: ['info', 'crosshair', 'timeToX', 'xToTime'],
+    data: ['all', 'at', 'ohlcText'],
+    indicators: ['available', 'catalog', 'hasOwnPane', 'layout', 'lines', 'valuesAt'],
+    tools: ['armed', 'pendingText', 'all', 'selected', 'snap'],
+    markers: ['get', 'at'],
+    priceLines: ['get'],
+    compare: ['all'],
+    state: ['export'],
+  };
+  for (const [name, group] of Object.entries(api)) {
     if (group === raw || typeof group !== 'object') continue;
     for (const [key, fn] of Object.entries(group)) {
-      if (typeof fn === 'function') group[key] = waking(fn);
+      if (typeof fn === 'function' && !getters[name]?.includes(key)) group[key] = waking(fn);
     }
   }
   return api;

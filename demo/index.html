@@ -69,15 +69,18 @@
         };
         const out = [];
         let price = 100;
-        let time = 1600000000; // Unix-Sekunden
+        // Unix-Sekunden, auf den Beginn eines M5-Bars abgerundet (sonst steht "15:01" an der Achse).
+        let time = Math.floor(1600000000 / 300) * 300;
+        // Kurse auf zwei Nachkommastellen: das Fadenkreuz zeigt die Stellen der Daten.
+        const px = (x) => Math.round(x * 100) / 100;
         for (let i = 0; i < n; i++) {
           const o = price;
-          const c = Math.max(1, o + (rnd() - 0.48) * 0.9);
+          const c = px(Math.max(1, o + (rnd() - 0.48) * 0.9));
           out.push({
             time,
             o,
-            h: Math.max(o, c) + rnd() * 0.5,
-            l: Math.min(o, c) - rnd() * 0.5,
+            h: px(Math.max(o, c) + rnd() * 0.5),
+            l: px(Math.min(o, c) - rnd() * 0.5),
             c,
             v: 100 + rnd() * 900,
           });

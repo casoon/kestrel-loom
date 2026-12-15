@@ -108,17 +108,19 @@ function candles(tf, n = 600) {
   let price = 100;
   let drift = 0;
   let time = Math.floor(1700000000 / 86400) * 86400; // a midnight, Unix seconds
+  // Two decimals, like a real feed: the crosshair shows the precision of the data.
+  const px = (x) => Math.round(x * 100) / 100;
   for (let i = 0; i < n; i++) {
     // A slowly wandering drift gives trends and ranges instead of pure noise.
     drift = drift * 0.96 + (rnd() - 0.5) * 0.04;
     const o = price;
-    const c = Math.max(1, o + (rnd() - 0.5 + drift) * vol * 2);
+    const c = px(Math.max(1, o + (rnd() - 0.5 + drift) * vol * 2));
     const wick = vol * (0.3 + rnd());
     out.push({
       time,
       o,
-      h: Math.max(o, c) + rnd() * wick,
-      l: Math.min(o, c) - rnd() * wick,
+      h: px(Math.max(o, c) + rnd() * wick),
+      l: px(Math.min(o, c) - rnd() * wick),
       c,
       v: Math.round(200 + rnd() * 800 + Math.abs(c - o) * 900),
     });
