@@ -63,6 +63,7 @@ This file was started after 0.1.0; the entries for 0.2.0 are drawn from the git 
 
 ### Changed
 
+- **Pages:** the start page shows the current chart (Trend preset with crosshair labels, last price and MACD histogram) in light and dark instead of the first screenshots, and the version badges read 0.2.0.
 - **Accessibility:** the wrapper no longer sets `outline: none` on the focusable canvas, so keyboard users see where the focus is.
 - **Dependencies:** kestrel-chartkit is pinned to v0.53.0 (from v0.35.0); the indicator list offers only indicators that are fed by bars.
 - **Indicators:** `indicators.add` returns the instance id for overlays too (it used to return `''`), and adding the same indicator again creates a second instance instead of replacing the first; pass `{ id }` to replace.
