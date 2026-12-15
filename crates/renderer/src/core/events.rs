@@ -305,7 +305,9 @@ impl EventHandler {
             Some(AxisZone::Time) => return Some("ew-resize"),
             None => {}
         }
-        state.tool_cursor(x, y)
+        state
+            .price_line_cursor(x, y)
+            .or_else(|| state.tool_cursor(x, y))
     }
 
     fn handle_mouse_down(
@@ -352,6 +354,12 @@ impl EventHandler {
                 return;
             }
             None => {}
+        }
+
+        // Eine ziehbare Preislinie liegt vor den Werkzeugen — nur wenn keins bereitliegt.
+        if state.price_line_press(x, y) {
+            self.swallow_double_click = true;
+            return;
         }
 
         // Ein bereitliegendes Werkzeug setzt, sonst greift ein Anker oder eine
@@ -465,6 +473,7 @@ impl EventHandler {
         if button == MouseButton::Left {
             self.is_dragging = false;
             self.pane_drag = None;
+            state.price_line_release();
             state.tool_release();
             state.end_interaction();
         }
@@ -492,6 +501,11 @@ impl EventHandler {
             self.drag_scrollbar(x, state);
             // Der Zeiger steuert weiter den Griff — das Fadenkreuz folgt ihm
             // trotzdem, sonst verschwindet die Ablesung während des Ziehens.
+            state.update_crosshair(x, y);
+            return;
+        }
+
+        if state.price_line_move(x, y) {
             state.update_crosshair(x, y);
             return;
         }
@@ -584,6 +598,7 @@ impl EventHandler {
     fn handle_mouse_leave(&mut self, state: &mut ChartState) {
         self.is_dragging = false;
         self.pane_drag = None;
+        state.price_line_release();
         state.tool_pointer_left();
         state.hide_crosshair();
         state.end_interaction();
@@ -640,6 +655,9 @@ impl EventHandler {
                     state.tool_press(x, y);
                     return;
                 }
+                if state.price_line_press(x, y) {
+                    return;
+                }
                 self.is_dragging = true;
                 self.last_drag_x = x;
                 self.last_drag_y = y;
@@ -647,6 +665,9 @@ impl EventHandler {
                 state.start_pan(x, y);
             }
             TouchEvent::Move { x, y, timestamp_ms } => {
+                if state.price_line_move(x, y) {
+                    return;
+                }
                 if self.is_dragging {
                     let delta_x = x - self.last_drag_x;
                     let delta_y = y - self.last_drag_y;
@@ -670,6 +691,7 @@ impl EventHandler {
                 timestamp_ms,
             } => {
                 self.is_dragging = false;
+                state.price_line_release();
                 state.end_interaction();
                 if self.touch_vx.hypot(self.touch_vy) >= MOMENTUM_MIN_SPEED {
                     self.momentum = Some(Momentum {
@@ -697,6 +719,7 @@ impl EventHandler {
             }
             TouchEvent::Cancel => {
                 self.is_dragging = false;
+                state.price_line_release();
                 state.end_interaction();
             }
         }

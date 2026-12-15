@@ -15,9 +15,11 @@ use std::collections::HashMap;
 
 use kestrel_loom::core::{
     render_chart, scene_from_indicator_panes, update_indicator_panes, Candle, CandleGenerator,
-    ChartState, GeneratorConfig, IndicatorPane, IndicatorPlacement, PriceRange, RenderExtras,
-    TimeRange, Timeframe, Viewport, SCROLLBAR_HEIGHT,
+    ChartState, GeneratorConfig, IndicatorPane, IndicatorPlacement, Marker, MarkerPosition,
+    MarkerShape, PriceLine, PriceLineStyle, PriceRange, RenderExtras, TimeRange, Timeframe,
+    Viewport, SCROLLBAR_HEIGHT,
 };
+use kestrel_loom::primitives::Color;
 use kestrel_loom::rendering::{cull_candles, DrawStyle};
 use kestrel_loom::tools::{ChartTool, HorizontalLine, ToolManager, ToolNode, TrendLine};
 use kestrel_loom::{BatchRenderer, RenderCommand};
@@ -1552,4 +1554,182 @@ fn handles_of_a_selected_drawing_are_stable_and_the_hovered_one_stands_out() {
     );
     assert_golden("tool_handles", plain.join("\n"));
     assert_golden("tool_handles_hovered", hovered.join("\n"));
+}
+
+// --- Marker und Preislinien ---
+
+fn format_frame(commands: &[RenderCommand]) -> Vec<String> {
+    commands.iter().map(format_command).collect()
+}
+
+/// Die Befehle, die `with` über `without` hinaus enthält — in ihrer Reihenfolge. So
+/// hält die Fixture nur fest, was Marker oder Preislinien beitragen, nicht den ganzen
+/// Frame darunter.
+fn added_lines(without: &[RenderCommand], with: &[RenderCommand]) -> String {
+    let mut remaining = format_frame(without);
+    let mut added = Vec::new();
+    for line in format_frame(with) {
+        match remaining.iter().position(|l| *l == line) {
+            Some(i) => {
+                remaining.remove(i);
+            }
+            None => added.push(line),
+        }
+    }
+    added.join("\n")
+}
+
+fn marker(
+    time: kestrel_loom::core::Seconds,
+    position: MarkerPosition,
+    shape: MarkerShape,
+) -> Marker {
+    Marker {
+        time,
+        position,
+        shape,
+        color: Color::rgb(34, 197, 94),
+        text: None,
+        id: None,
+    }
+}
+
+#[test]
+fn markers_sit_above_below_and_at_the_candles_and_stack() {
+    let mut state = fitted(60);
+    let before = frame(&mut state, &RenderExtras::default());
+    let times: Vec<_> = state.candles().iter().map(|c| c.time).collect();
+
+    let mut labelled = marker(times[30], MarkerPosition::At, MarkerShape::Square);
+    labelled.text = Some("Hammer".to_string());
+    state.set_markers(vec![
+        marker(times[10], MarkerPosition::Above, MarkerShape::ArrowDown),
+        marker(times[10], MarkerPosition::Above, MarkerShape::Circle),
+        marker(times[20], MarkerPosition::Below, MarkerShape::ArrowUp),
+        marker(times[20], MarkerPosition::Below, MarkerShape::ArrowUp),
+        labelled,
+    ]);
+    let after = frame(&mut state, &RenderExtras::default());
+
+    assert_golden(
+        "markers_above_below_at_stacking",
+        added_lines(&before, &after),
+    );
+}
+
+#[test]
+fn markers_follow_the_visible_range() {
+    let mut state = fitted(60);
+    let time = state.candles()[5].time;
+    state.set_markers(vec![marker(
+        time,
+        MarkerPosition::Above,
+        MarkerShape::Circle,
+    )]);
+    let drawn = |state: &mut ChartState| {
+        frame(state, &RenderExtras::default())
+            .iter()
+            .filter(|c| matches!(c, RenderCommand::Circle { .. }))
+            .count()
+    };
+    assert_eq!(drawn(&mut state), 1);
+    // Den Ausschnitt hinter die Bar schieben: der Marker verschwindet.
+    state.set_bars(30.0, 59.0);
+    assert_eq!(drawn(&mut state), 0);
+}
+
+fn price_line(id: &str, price: f64, style: PriceLineStyle) -> PriceLine {
+    PriceLine {
+        id: id.to_string(),
+        price,
+        color: Color::rgb(239, 68, 68),
+        style,
+        width: 1.0,
+        label: None,
+        axis_label: true,
+        draggable: false,
+    }
+}
+
+#[test]
+fn price_lines_draw_their_style_label_and_axis_box() {
+    // Schmal gehalten: gestrichelte und gepunktete Linien sind viele Befehle.
+    let mut generator = CandleGenerator::new(GeneratorConfig::crypto().with_seed(7));
+    let mut state = ChartState::new(180, 200, Timeframe::M5);
+    state.set_candles(generator.generate(30));
+    state.fit_to_data();
+    let before = frame(&mut state, &RenderExtras::default());
+    let (lo, hi) = (state.viewport.price.min, state.viewport.price.max);
+    let at = |share: f64| lo + (hi - lo) * share;
+
+    let mut entry = price_line("entry", at(0.5), PriceLineStyle::Solid);
+    entry.label = Some("Entry".to_string());
+    let mut hidden_box = price_line("note", at(0.7), PriceLineStyle::Dotted);
+    hidden_box.axis_label = false;
+    state
+        .set_price_lines(vec![
+            entry,
+            price_line("stop", at(0.3), PriceLineStyle::Dashed),
+            hidden_box,
+        ])
+        .unwrap();
+    let after = frame(&mut state, &RenderExtras::default());
+
+    assert_golden(
+        "price_lines_styles_and_axis_box",
+        added_lines(&before, &after),
+    );
+}
+
+#[test]
+fn a_price_line_outside_the_view_is_not_drawn_and_does_not_widen_the_scale() {
+    let mut state = fitted(60);
+    let before = frame(&mut state, &RenderExtras::default());
+    let range = state.viewport.price;
+    state
+        .set_price_lines(vec![price_line(
+            "far",
+            range.max * 3.0,
+            PriceLineStyle::Solid,
+        )])
+        .unwrap();
+    let after = frame(&mut state, &RenderExtras::default());
+    assert_eq!(state.viewport.price, range, "die Skala bleibt");
+    assert_eq!(added_lines(&before, &after), "", "nichts wird gezeichnet");
+}
+
+/// Die Spitzen der Pfeile: `IndicatorLine` mit Breite 0 ist ein Füllpolygon.
+fn polygons(commands: &[RenderCommand]) -> Vec<Vec<(f64, f64)>> {
+    commands
+        .iter()
+        .filter_map(|c| match c {
+            RenderCommand::IndicatorLine { points, width, .. }
+                if *width == 0.0 && points.len() == 3 =>
+            {
+                Some(points.clone())
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn an_arrow_stands_clear_of_the_high_or_the_low() {
+    let mut state = fitted(60);
+    let candle = state.candles()[20].clone();
+    state.set_markers(vec![
+        marker(candle.time, MarkerPosition::Above, MarkerShape::ArrowDown),
+        marker(candle.time, MarkerPosition::Below, MarkerShape::ArrowUp),
+    ]);
+    let commands = frame(&mut state, &RenderExtras::default());
+    let (high_y, low_y) = (
+        state.viewport.price_to_y(candle.h),
+        state.viewport.price_to_y(candle.l),
+    );
+    let arrows = polygons(&commands);
+    assert_eq!(arrows.len(), 2);
+    let bottom = |p: &[(f64, f64)]| p.iter().map(|q| q.1).fold(f64::MIN, f64::max);
+    let top = |p: &[(f64, f64)]| p.iter().map(|q| q.1).fold(f64::MAX, f64::min);
+    assert!(bottom(&arrows[0]) < high_y, "über dem Hoch");
+    assert!(top(&arrows[1]) > low_y, "unter dem Tief");
 }

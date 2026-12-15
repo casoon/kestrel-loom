@@ -21,7 +21,7 @@ const MIN_SPAN_PX: f64 = 3.0;
 
 impl ChartState {
     /// Liegt der Punkt auf dem Preischart (nicht auf Achsen, Panes oder Zeitleiste)?
-    fn in_main_area(&self, x: f64, y: f64) -> bool {
+    pub(super) fn in_main_area(&self, x: f64, y: f64) -> bool {
         let vp = &self.viewport;
         let bottom = f64::from(vp.dimensions.height) - vp.pane_inset;
         x >= 0.0

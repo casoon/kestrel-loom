@@ -733,3 +733,125 @@ fn the_cursor_names_the_axes() {
     assert_eq!(chart.cursor_at(300.0, 395.0), "ew-resize");
     assert_eq!(chart.cursor_at(300.0, 150.0), "");
 }
+
+// --- Marker und Preislinien ---
+
+const MARKER: &str = r##"{"time":1600000300,"position":"above","shape":"arrowDown","color":"#ef4444","text":"Short","id":"m1"}"##;
+
+#[wasm_bindgen_test]
+fn markers_are_set_read_and_cleared() {
+    let mut chart = chart_with_data(50);
+    chart.set_markers(&format!("[{MARKER}]")).unwrap();
+    let json = chart.get_markers();
+    assert!(
+        json.contains("\"arrowDown\"") && json.contains("#ef4444"),
+        "{json}"
+    );
+    assert!(chart.is_dirty(), "ein Marker verlangt einen neuen Frame");
+    chart.clear_markers();
+    assert_eq!(chart.get_markers(), "[]");
+}
+
+#[wasm_bindgen_test]
+fn broken_markers_are_rejected_and_keep_the_old_ones() {
+    let mut chart = chart_with_data(50);
+    chart.set_markers(&format!("[{MARKER}]")).unwrap();
+    assert!(chart.set_markers("kein json").is_err());
+    assert!(chart
+        .set_markers(r##"[{"time":1,"position":"left","shape":"circle","color":"#fff000"}]"##)
+        .is_err());
+    assert!(chart
+        .set_markers(r#"[{"time":1,"position":"at","shape":"circle","color":"red"}]"#)
+        .is_err());
+    assert!(chart.get_markers().contains("m1"));
+}
+
+#[wasm_bindgen_test]
+fn markers_at_finds_nothing_far_from_a_marker() {
+    let mut chart = chart_with_data(50);
+    chart.fit_to_data();
+    chart.set_markers(&format!("[{MARKER}]")).unwrap();
+    assert_eq!(chart.markers_at(5.0, 5.0), "[]");
+}
+
+const LINE: &str = r##"{"id":"stop","price":99.5,"color":"#ef4444","style":"dashed","label":"Stop","draggable":true}"##;
+
+#[wasm_bindgen_test]
+fn price_lines_are_set_updated_and_removed() {
+    let mut chart = chart_with_data(50);
+    chart.set_price_lines(&format!("[{LINE}]")).unwrap();
+    let json = chart.get_price_lines();
+    assert!(
+        json.contains("\"axisLabel\":true"),
+        "Standard: Marke an: {json}"
+    );
+    assert!(json.contains("\"width\":1.0"), "{json}");
+
+    assert!(chart
+        .update_price_line("stop", r#"{"price":98.0,"label":null}"#)
+        .unwrap());
+    let json = chart.get_price_lines();
+    assert!(
+        json.contains("98.0") && !json.contains("Stop") && json.contains("dashed"),
+        "{json}"
+    );
+
+    assert!(!chart.update_price_line("nope", r#"{"price":1}"#).unwrap());
+    assert!(chart
+        .update_price_line("stop", r#"{"style":"wavy"}"#)
+        .is_err());
+    assert!(chart.remove_price_line("stop"));
+    assert!(!chart.remove_price_line("stop"));
+    assert_eq!(chart.get_price_lines(), "[]");
+}
+
+#[wasm_bindgen_test]
+fn broken_price_lines_are_rejected() {
+    let mut chart = chart_with_data(50);
+    chart.set_price_lines(&format!("[{LINE}]")).unwrap();
+    let twice = format!("[{LINE},{LINE}]");
+    assert!(chart.set_price_lines(&twice).is_err(), "doppelte id");
+    assert!(chart
+        .set_price_lines(r##"[{"id":"x","price":1,"color":"#fff","style":"solid"}]"##)
+        .is_err());
+    assert!(
+        chart.get_price_lines().contains("stop"),
+        "alles bleibt, wie es war"
+    );
+    chart.clear_price_lines();
+    assert_eq!(chart.get_price_lines(), "[]");
+}
+
+#[wasm_bindgen_test]
+fn dragging_a_price_line_is_reported_once_collected() {
+    let mut chart = chart_with_data(50);
+    chart.fit_to_data();
+    chart.set_price_lines(&format!("[{LINE}]")).unwrap();
+    assert_eq!(chart.take_price_line_events(), "[]");
+    // y der Linie aus dem Viewport schätzen: dazu den Preis zurückrechnen lassen.
+    let y = (0..400)
+        .map(f64::from)
+        .min_by(|a, b| {
+            let pa = chart_price_at(&chart, *a);
+            let pb = chart_price_at(&chart, *b);
+            (pa - 99.5).abs().total_cmp(&(pb - 99.5).abs())
+        })
+        .unwrap();
+    chart.on_mouse_move(300.0, y);
+    chart.on_mouse_down(300.0, y, 0);
+    chart.on_mouse_move(300.0, y - 40.0);
+    chart.on_mouse_up(300.0, y - 40.0, 0);
+    let events = chart.take_price_line_events();
+    assert!(events.contains("\"phase\":\"end\""), "{events}");
+    assert_eq!(chart.take_price_line_events(), "[]");
+}
+
+fn chart_price_at(chart: &WasmChart, y: f64) -> f64 {
+    let info: serde_json::Value =
+        serde_json::from_str(&chart.get_viewport_info().as_string().unwrap()).unwrap();
+    let (min, max) = (
+        info["price"]["min"].as_f64().unwrap(),
+        info["price"]["max"].as_f64().unwrap(),
+    );
+    max - (max - min) * y / 400.0
+}

@@ -21,6 +21,16 @@ const L = de
       cleared: 'Zeichnungen entfernt.',
       labelPrompt: 'Text des Labels',
       labelDefault: 'Notiz',
+      entry: 'Einstieg',
+      stop: 'Stop',
+      target: 'Ziel',
+      positionSet: (r, risk, reward) =>
+        `Position: ${r} R (Risiko ${risk}, Ertrag ${reward}). Linien ziehen, um sie zu ändern.`,
+      positionOff: 'Position entfernt.',
+      signalsSet: (n) => `${n} Signale: Kreuzungen von EMA 20 und EMA 50.`,
+      signalsOff: 'Signale entfernt.',
+      long: 'Long',
+      short: 'Short',
       running: (b, c, f) => `Läuft: ${b} Bars, ${c} Indikatoren in ${f} Familien aus kestrel-chartkit.`,
       failed: (e) => `Der Chart konnte nicht starten: ${e}`,
       hints: {
@@ -48,6 +58,16 @@ const L = de
       cleared: 'Drawings removed.',
       labelPrompt: 'Label text',
       labelDefault: 'Note',
+      entry: 'Entry',
+      stop: 'Stop',
+      target: 'Target',
+      positionSet: (r, risk, reward) =>
+        `Position: ${r} R (risk ${risk}, reward ${reward}). Drag the lines to change them.`,
+      positionOff: 'Position removed.',
+      signalsSet: (n) => `${n} signals: crossings of EMA 20 and EMA 50.`,
+      signalsOff: 'Signals removed.',
+      long: 'Long',
+      short: 'Short',
       running: (b, c, f) => `Running: ${b} bars, ${c} indicators in ${f} families from kestrel-chartkit.`,
       failed: (e) => `The chart could not start: ${e}`,
       hints: {
@@ -139,6 +159,12 @@ const PRESETS = {
 const TOOL_HINTS = L.hints;
 
 const fmt = (v, digits = 2) => (Number.isFinite(v) ? v.toFixed(digits) : '—');
+const ema = (values, period) => {
+  const k = 2 / (period + 1);
+  const out = [];
+  for (const v of values) out.push(out.length ? out[out.length - 1] + k * (v - out[out.length - 1]) : v);
+  return out;
+};
 const timeText = (t) =>
   new Date(t * 1000).toISOString().replace('T', ' ').slice(0, 16) + ' UTC';
 
@@ -156,6 +182,8 @@ try {
     chart.view.fit();
     chart.view.priceLocked(false);
     showQuote();
+    placePosition();
+    placeSignals();
   };
 
   const followTheme = () => {
@@ -397,6 +425,76 @@ try {
     });
   }
 
+  // --- Position and signals ----------------------------------------------------------
+
+  // A long position: entry at the last close, stop 1.5 and target 3 times the average
+  // bar range (14 bars) away. The three lines can be dragged; the status line shows the
+  // R multiple, reward over risk.
+  let positionOn = false;
+  const showPosition = () => {
+    const price = Object.fromEntries(chart.priceLines.get().map((l) => [l.id, l.price]));
+    if (price.entry === undefined) return;
+    const long = price.target > price.entry;
+    const risk = Math.abs(price.entry - price.stop);
+    const reward = Math.abs(price.target - price.entry);
+    // Stop and target must lie on opposite sides of the entry; otherwise there is no R.
+    const valid = long ? price.stop < price.entry : price.stop > price.entry;
+    const r = valid && risk > 0 ? reward / risk : NaN;
+    chart.priceLines.update('target', {
+      label: Number.isFinite(r) ? `${L.target} ${fmt(r, 1)}R` : L.target,
+    });
+    status.textContent = L.positionSet(fmt(r, 1), fmt(risk), fmt(reward));
+  };
+  function placePosition() {
+    if (!positionOn) {
+      chart.priceLines.clear();
+      return;
+    }
+    const recent = bars.slice(-14);
+    const range = recent.reduce((sum, b) => sum + (b.h - b.l), 0) / recent.length;
+    const entry = bars.at(-1).c;
+    chart.priceLines.set([
+      { id: 'entry', price: entry, color: '#4f8ff7', label: L.entry, draggable: true },
+      { id: 'stop', price: entry - 1.5 * range, color: '#d1494b', style: 'dashed', label: L.stop, draggable: true },
+      { id: 'target', price: entry + 3 * range, color: '#2e9e6a', style: 'dashed', label: L.target, draggable: true },
+    ]);
+    showPosition();
+  }
+  chart.onPriceLineDrag(showPosition);
+
+  // Signals: every crossing of EMA 20 over EMA 50 is a long, every crossing under a
+  // short. Computed from the bars here, not from the chart's indicators, so the
+  // markers do not depend on which indicators are shown.
+  let signalsOn = false;
+  function placeSignals() {
+    if (!signalsOn) {
+      chart.markers.clear();
+      return;
+    }
+    const closes = bars.map((b) => b.c);
+    const fast = ema(closes, 20);
+    const slow = ema(closes, 50);
+    const markers = [];
+    // The first 50 bars are the EMAs' warm-up.
+    for (let i = 51; i < bars.length; i++) {
+      const was = fast[i - 1] - slow[i - 1];
+      const now = fast[i] - slow[i];
+      if (was <= 0 && now > 0) {
+        markers.push({ time: bars[i].time, position: 'below', shape: 'arrowUp', color: '#2e9e6a', text: L.long, id: `long-${i}` });
+      } else if (was >= 0 && now < 0) {
+        markers.push({ time: bars[i].time, position: 'above', shape: 'arrowDown', color: '#d1494b', text: L.short, id: `short-${i}` });
+      }
+    }
+    chart.markers.set(markers);
+  }
+  // Hovering a marker shows its label and bar time as the canvas tooltip.
+  canvas.addEventListener('mousemove', (e) => {
+    if (!signalsOn) return;
+    const box = canvas.getBoundingClientRect();
+    const [hit] = chart.markers.at(e.clientX - box.left, e.clientY - box.top);
+    canvas.title = hit ? `${hit.text} · ${timeText(hit.time)}` : '';
+  });
+
   // --- View switches -----------------------------------------------------------------
 
   const toggleActions = {
@@ -406,6 +504,14 @@ try {
     lock: (on) => chart.view.priceLocked(on),
     artifacts: (on) => chart.indicators.artifacts(on),
     magnet: (on) => chart.tools.magnet(on ? 'strong' : 'off'),
+    position: (on) => {
+      positionOn = on;
+      placePosition();
+    },
+    signals: (on) => {
+      signalsOn = on;
+      placeSignals();
+    },
   };
   const toggleInput = (name) => document.querySelector(`[data-toggle="${name}"]`);
   const setToggle = (name, on) => {
@@ -413,7 +519,13 @@ try {
     toggleActions[name](on);
   };
   for (const [name, action] of Object.entries(toggleActions)) {
-    toggleInput(name).addEventListener('change', (e) => action(e.target.checked));
+    toggleInput(name).addEventListener('change', (e) => {
+      action(e.target.checked);
+      if (name === 'position' && !e.target.checked) status.textContent = L.positionOff;
+      if (name === 'signals') {
+        status.textContent = e.target.checked ? L.signalsSet(chart.markers.get().length) : L.signalsOff;
+      }
+    });
   }
 
   // --- Timeframe and chart type ------------------------------------------------------

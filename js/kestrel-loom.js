@@ -154,6 +154,18 @@ export async function createChart(canvas, options = {}) {
     }
   }
 
+  // Beobachter der Preislinien: ein Ziehen meldet `{ id, price, phase }` (`'move'`
+  // laufend, `'end'` beim Loslassen). Der Kern sammelt die Meldungen; hier werden sie
+  // nur abgeholt.
+  const priceLineListeners = new Set();
+  function notifyPriceLines() {
+    const json = chart.takePriceLineEvents();
+    if (json === '[]' || priceLineListeners.size === 0) return;
+    for (const event of parse(json, [])) {
+      for (const cb of [...priceLineListeners]) cb(event);
+    }
+  }
+
   // Cursor-Form unter dem Zeiger: Größenänderung an Trennlinien, Greifhand an
   // Zeitleiste und Ankern, Fadenkreuz bei bereitliegendem Werkzeug. Nach jeder
   // Eingabe und jedem API-Aufruf neu gelesen, damit `tools.arm()` sie auch ohne
@@ -165,6 +177,7 @@ export async function createChart(canvas, options = {}) {
   // Was nach jeder Eingabe und jedem Aufruf nachzuziehen ist.
   function settle() {
     notifyTools();
+    notifyPriceLines();
     refreshCursor();
   }
 
@@ -501,6 +514,46 @@ export async function createChart(canvas, options = {}) {
       redo: () => chart.redo(),
     },
 
+    markers: {
+      /**
+       * Ersetzt alle Marker an Kerzen: `[{ time, position, shape, color, text?, id? }]`.
+       * `time` in Sekunden — der Marker sitzt an der Bar, die diese Zeit enthält, und
+       * fehlt, wo es keine gibt. `position`: `'above'` (über dem Hoch), `'below'`
+       * (unter dem Tief) oder `'at'` (auf dem Schlusskurs); mehrere auf derselben Bar
+       * und Seite stapeln sich. `shape`: `'arrowUp'`, `'arrowDown'`, `'circle'` oder
+       * `'square'`; `color` als Hex (`#rrggbb[aa]`). Ein ungültiger Eintrag wirft, und
+       * die alten Marker bleiben.
+       */
+      set: (list) =>
+        chart.setMarkers(JSON.stringify(list.map((m) => ({ ...m, time: Math.trunc(Number(m.time)) })))),
+      clear: () => chart.clearMarkers(),
+      /** Die gesetzten Marker. */
+      get: () => parse(chart.getMarkers(), []),
+      /** Die Marker unter einem Punkt in Chart-Pixeln — für einen Hinweis beim Überfahren. */
+      at: (x, y) => parse(chart.markersAt(x, y), []),
+    },
+
+    priceLines: {
+      /**
+       * Ersetzt alle Preislinien: `[{ id, price, color, style?, width?, label?,
+       * axisLabel?, draggable? }]`. `style`: `'solid'` (Standard), `'dashed'` oder
+       * `'dotted'`; `label` steht links über der Linie; `axisLabel` (Standard `true`)
+       * setzt eine Marke mit dem Preis an die Preisachse; `draggable` erlaubt, die Linie
+       * senkrecht zu ziehen (`onPriceLineDrag`; mit `tools.magnet()` rastet sie auf
+       * OHLC-Punkte). Preislinien gehen nicht in die Auto-Skalierung ein: eine Linie
+       * außerhalb des Preisbereichs ist nicht zu sehen. Fehlende oder doppelte `id`
+       * werfen, die alten Linien bleiben.
+       */
+      set: (lines) => chart.setPriceLines(JSON.stringify(lines)),
+      /** Ändert Felder einer Linie (`label: null` nimmt die Beschriftung weg); `false`, wenn es die `id` nicht gibt. */
+      update: (id, partial) => chart.updatePriceLine(id, JSON.stringify(partial)),
+      /** Entfernt eine Linie; `false`, wenn es die `id` nicht gibt. */
+      remove: (id) => chart.removePriceLine(id),
+      clear: () => chart.clearPriceLines(),
+      /** Die Linien, mit den Preisen, auf die sie gezogen wurden. */
+      get: () => parse(chart.getPriceLines(), []),
+    },
+
     compare: {
       add: (symbol, candles, color) =>
         chart.addCompareSymbol(symbol, JSON.stringify(candles), color),
@@ -546,12 +599,23 @@ export async function createChart(canvas, options = {}) {
       return () => textListeners.delete(cb);
     },
 
+    /**
+     * Ruft `cb({ id, price, phase })`, wenn eine ziehbare Preislinie bewegt wird:
+     * `phase` ist `'move'` laufend und `'end'` beim Loslassen (nur, wenn sich die Linie
+     * bewegt hat). `price` ist der neue Preis. Gibt eine Funktion zum Abmelden zurück.
+     */
+    onPriceLineDrag(cb) {
+      priceLineListeners.add(cb);
+      return () => priceLineListeners.delete(cb);
+    },
+
     /** Ereignisse abhängen, Schleife stoppen, WASM-Objekt freigeben. */
     destroy() {
       running = false;
       crosshairListeners.clear();
       toolsListeners.clear();
       textListeners.clear();
+      priceLineListeners.clear();
       if (frame !== null) cancelAnimationFrame(frame);
       for (const off of teardown) off();
       chart.free();

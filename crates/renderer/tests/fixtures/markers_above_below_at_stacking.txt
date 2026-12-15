@@ -1,0 +1,6 @@
+indicator_line n=3 w=0.00
+circle (150.22,120.69) r=4.50
+indicator_line n=3 w=0.00
+indicator_line n=3 w=0.00
+rect (369.08,257.93) 9.00x9.00 fill=true stroke=false w=0.00
+text (382.58,262.43) size=10.00 "Hammer"
