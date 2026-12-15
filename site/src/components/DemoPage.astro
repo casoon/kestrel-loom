@@ -54,6 +54,11 @@ const T = {
     tableTitle: 'Data table',
     tableLead:
       'The bars in view as a table, with the values of the active indicators: the same data the chart is drawn from, for screen readers and for copying. It follows pan, zoom and the timeframe.',
+    htfLabel: 'Higher timeframe',
+    htfOff: 'Off',
+    htfLevels: 'Levels',
+    htfLevelsHint: 'Previous high, low and close and the current open of the higher timeframe',
+    linkedCanvas: 'Candlestick chart of the same bars in 1-hour candles, linked to the main chart by crosshair and time range',
     canvas: 'Candlestick chart of synthetic bars with indicators, drawn by kestrel-loom',
     panel: 'Chart settings',
     presetsH: 'Presets',
@@ -87,6 +92,7 @@ const T = {
       volume: 'Volume', scrollbar: 'Time scrollbar', log: 'Log scale', lock: 'Lock price scale',
       artifacts: 'Indicator artifacts', magnet: 'Magnet for drawings',
       position: 'Position', signals: 'Signals', explain: 'Explain',
+      linked: 'Linked 1h view',
     },
     explainNote:
       'Explain is a demo heuristic computed in this page, not an indicator: the efficiency ratio over 20 bars and the slope of EMA 20 give the regime bands, the strip shows the distance of the close from EMA 20, and the markers are EMA 20 / EMA 50 crossings with their reason.',
@@ -142,6 +148,11 @@ const T = {
     tableTitle: 'Datentabelle',
     tableLead:
       'Die Bars im Bild als Tabelle, mit den Werten der aktiven Indikatoren: dieselben Daten, aus denen der Chart gezeichnet wird, für Screenreader und zum Kopieren. Sie folgt Verschieben, Zoom und Zeitrahmen.',
+    htfLabel: 'Höherer Zeitrahmen',
+    htfOff: 'Aus',
+    htfLevels: 'Marken',
+    htfLevelsHint: 'Hoch, Tief und Schluss des vorigen und Eröffnung des laufenden Abschnitts im höheren Zeitrahmen',
+    linkedCanvas: 'Candlestick-Chart derselben Bars in 1-Stunden-Kerzen, mit dem Hauptchart über Fadenkreuz und Zeitfenster verknüpft',
     canvas: 'Candlestick-Chart mit synthetischen Bars und Indikatoren, gezeichnet von kestrel-loom',
     panel: 'Chart-Einstellungen',
     presetsH: 'Presets',
@@ -175,6 +186,7 @@ const T = {
       volume: 'Volumen', scrollbar: 'Zeit-Scrollbar', log: 'Log-Skala', lock: 'Preisskala sperren',
       artifacts: 'Indikator-Artefakte', magnet: 'Magnet für Zeichnungen',
       position: 'Position', signals: 'Signale', explain: 'Erklären',
+      linked: 'Verknüpfte 1h-Ansicht',
     },
     explainNote:
       'Erklären ist eine Demo-Heuristik, in dieser Seite gerechnet und kein Indikator: der Effizienzquotient über 20 Bars und die Steigung der EMA 20 ergeben die Regime-Bänder, der Streifen zeigt den Abstand des Schlusses zur EMA 20, die Marker sind Kreuzungen von EMA 20 und EMA 50 mit ihrer Begründung.',
@@ -194,6 +206,7 @@ const T = {
 }[lang];
 
 const timeframes = ['1m', '5m', '15m', '1h'];
+const htfFrames = ['1h', '4h', '1d'];
 const speeds = [1, 5, 20];
 const styles = Object.entries(T.styles);
 const tools = Object.entries(T.tools).map(([v, [l, h]]) => [v, l, h]);
@@ -208,6 +221,7 @@ const toggles = [
   ['position', false],
   ['signals', false],
   ['explain', false],
+  ['linked', false],
 ] as const;
 ---
 
@@ -289,11 +303,16 @@ const toggles = [
         </div>
 
         <div class="main">
-          <div class="chartbox">
-            <canvas id="demo-chart" role="img" aria-label={T.canvas}></canvas>
-            <div class="legend" id="demo-legend" aria-hidden="true"></div>
-            <p class="hint" id="demo-hint" hidden></p>
-            <div class="tip" id="demo-tip" role="tooltip" hidden></div>
+          <div class="charts">
+            <div class="chartbox">
+              <canvas id="demo-chart" role="img" aria-label={T.canvas}></canvas>
+              <div class="legend" id="demo-legend" aria-hidden="true"></div>
+              <p class="hint" id="demo-hint" hidden></p>
+              <div class="tip" id="demo-tip" role="tooltip" hidden></div>
+            </div>
+            <div class="chartbox linkedbox" id="demo-linked-box" hidden>
+              <canvas id="demo-chart-linked" role="img" aria-label={T.linkedCanvas}></canvas>
+            </div>
           </div>
 
           <aside class="panel" aria-label={T.panel}>
@@ -328,6 +347,19 @@ const toggles = [
                     </label>
                   ))
                 }
+              </div>
+              <div class="htf">
+                <label class="htf-select">
+                  <span>{T.htfLabel}</span>
+                  <select id="demo-htf" disabled>
+                    <option value="off" selected>{T.htfOff}</option>
+                    {htfFrames.map((value) => <option value={value}>{value}</option>)}
+                  </select>
+                </label>
+                <label class="toggle" title={T.htfLevelsHint}>
+                  <input type="checkbox" data-toggle="htfLevels" disabled />
+                  <span>{T.htfLevels}</span>
+                </label>
               </div>
               <p class="note" id="demo-explain-note" hidden>{T.explainNote}</p>
             </section>
@@ -493,8 +525,42 @@ const toggles = [
       grid-template-columns: 1fr;
     }
   }
+  .charts {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    min-width: 0;
+  }
   .chartbox {
     position: relative;
+  }
+  .chartbox[hidden] {
+    display: none;
+  }
+  .linkedbox canvas {
+    height: min(30vh, 240px);
+    min-height: 160px;
+  }
+  .htf {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 12px;
+    margin-top: 10px;
+  }
+  .htf-select {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .htf select {
+    padding: 4px 6px;
+    border: 1px solid var(--border-strong);
+    border-radius: 6px;
+    background: var(--bg);
+    color: var(--heading);
+    font: inherit;
+    font-size: 12.5px;
   }
   canvas {
     display: block;

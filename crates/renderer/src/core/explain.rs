@@ -33,7 +33,7 @@ pub const SCORE_STRIP_MIN_HEIGHT_PX: f64 = 4.0;
 pub const SCORE_STRIP_MAX_HEIGHT_PX: f64 = 40.0;
 
 /// Optionale Farbe als Hexwert (`#rrggbb[aa]`), wie bei Markern und Preislinien.
-mod opt_hex {
+pub(super) mod opt_hex {
     use super::*;
 
     pub fn serialize<S: Serializer>(color: &Option<Color>, s: S) -> Result<S::Ok, S::Error> {

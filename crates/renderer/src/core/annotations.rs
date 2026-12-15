@@ -502,26 +502,27 @@ pub(crate) fn render_markers(state: &ChartState, renderer: &mut dyn Renderer) {
     }
 }
 
-/// Strichelt eine waagrechte Linie nach `style`.
-fn draw_styled_line(
+/// Strichelt eine waagrechte Linie von `x0` bis `x1` nach `style`.
+pub(crate) fn draw_styled_line(
     renderer: &mut dyn Renderer,
     style: PriceLineStyle,
     y: f64,
-    width_px: f64,
+    x0: f64,
+    x1: f64,
     color: Color,
     line_width: f32,
 ) {
     let (dash, gap) = match style {
         PriceLineStyle::Solid => {
-            renderer.draw_line(0.0, y, width_px, y, color, line_width);
+            renderer.draw_line(x0, y, x1, y, color, line_width);
             return;
         }
         PriceLineStyle::Dashed => (6.0, 4.0),
         PriceLineStyle::Dotted => (1.5, 3.0),
     };
-    let mut x = 0.0;
-    while x < width_px {
-        renderer.draw_line(x, y, (x + dash).min(width_px), y, color, line_width);
+    let mut x = x0;
+    while x < x1 {
+        renderer.draw_line(x, y, (x + dash).min(x1), y, color, line_width);
         x += dash + gap;
     }
 }
@@ -538,6 +539,7 @@ pub(crate) fn render_price_lines(state: &ChartState, renderer: &mut dyn Renderer
             renderer,
             line.style,
             y,
+            0.0,
             plot_w,
             line.color,
             line.width.max(0.5) as f32,

@@ -291,6 +291,10 @@ pub struct ChartState {
     pub regime: Vec<super::explain::RegimeBand>,
     /// Score-Streifen unter dem Preischart, vom Einbettenden gesetzt.
     pub score_strip: Option<super::explain::ScoreStrip>,
+    /// Überlagerung eines höheren Zeitrahmens, vom Einbettenden gesetzt.
+    pub(super) htf: Option<super::htf::HtfOverlay>,
+    /// Zeit des Fadenkreuzes eines verknüpften Charts: eine senkrechte Linie, ohne Marken.
+    foreign_crosshair: Option<Seconds>,
     /// Preisformat des Instruments (`view.priceFormat`).
     pub price_format: PriceFormat,
     /// Größte Stellenzahl der geladenen OHLC-Werte, höchstens 8.
@@ -327,6 +331,8 @@ impl ChartState {
             price_lines: Vec::new(),
             regime: Vec::new(),
             score_strip: None,
+            htf: None,
+            foreign_crosshair: None,
             price_format: PriceFormat::default(),
             data_decimals: 0,
             replay: None,
@@ -346,6 +352,14 @@ impl ChartState {
     pub fn set_timeframe(&mut self, timeframe: Timeframe) {
         self.timeframe = timeframe;
         self.viewport.set_timeframe(timeframe);
+        // Ein höherer Zeitrahmen, der nicht mehr höher ist, fällt weg.
+        if self
+            .htf
+            .as_ref()
+            .is_some_and(|htf| htf.timeframe.duration_secs() <= timeframe.duration_secs())
+        {
+            self.htf = None;
+        }
         self.mark_dirty();
     }
 
@@ -779,6 +793,22 @@ impl ChartState {
     pub fn hide_crosshair(&mut self) {
         self.crosshair.visible = false;
         self.mark_dirty();
+    }
+
+    /// Setzt das Fadenkreuz eines verknüpften Charts auf eine Zeit oder nimmt es weg.
+    /// Es erscheint als senkrechte Linie auf der Bar, die die Zeit enthält (sonst an der
+    /// Zeit selbst), ohne Preis- und Zeitmarke — und nur, solange kein eigenes
+    /// Fadenkreuz sichtbar ist. Markiert nur bei einer Änderung zum Neuzeichnen.
+    pub fn set_crosshair_time(&mut self, time: Option<Seconds>) {
+        if self.foreign_crosshair != time {
+            self.foreign_crosshair = time;
+            self.mark_dirty();
+        }
+    }
+
+    /// Zeit des fremden Fadenkreuzes, falls gesetzt.
+    pub fn crosshair_time(&self) -> Option<Seconds> {
+        self.foreign_crosshair
     }
 
     /// Sichtbarer Bar-Bereich als Index-Paar (einschließlich Start, ausschließlich
@@ -1239,6 +1269,24 @@ mod live_update_tests {
         state.replace_candles_keep_view(next);
 
         assert!(state.viewport.price.max >= 500.0);
+    }
+
+    #[test]
+    fn a_foreign_crosshair_time_marks_dirty_only_when_it_changes() {
+        let mut state = ChartState::new(800, 600, Timeframe::M5);
+        state.clear_dirty();
+        state.set_crosshair_time(None);
+        assert!(!state.is_dirty());
+        state.set_crosshair_time(Some(Seconds::new(600)));
+        assert!(state.is_dirty());
+        assert_eq!(state.crosshair_time(), Some(Seconds::new(600)));
+        state.clear_dirty();
+        state.set_crosshair_time(Some(Seconds::new(600)));
+        assert!(!state.is_dirty(), "gleiche Zeit: nichts zu zeichnen");
+        state.set_crosshair_time(None);
+        assert!(state.is_dirty());
+        // Das eigene Fadenkreuz bleibt unberührt.
+        assert!(!state.crosshair.visible);
     }
 
     #[test]

@@ -36,6 +36,93 @@ const parse = (json, fallback) => {
 const toJson = (value) =>
   JSON.stringify(value, (_key, v) => (typeof v === 'bigint' ? Number(v) : v));
 
+/** Dauer eines Zeitrahmens in Sekunden (für das Verknüpfen von Charts). */
+const TIMEFRAME_SECS = {
+  '1s': 1, '5s': 5, '15s': 15, '30s': 30, '1m': 60, '5m': 300, '15m': 900, '30m': 1800,
+  '1h': 3600, '2h': 7200, '4h': 14400, '6h': 21600, '12h': 43200,
+  '1d': 86400, '1w': 604800, '1M': 2592000,
+};
+const secsOf = (timeframe) => TIMEFRAME_SECS[timeframe] ?? 300;
+
+/**
+ * Der Zeitpunkt, den eine Bar für einen Chart anderen Zeitrahmens bedeutet: ihre Mitte.
+ * Eine Bar beginnt bei `time` und dauert einen Zeitrahmen; die Gegenseite nimmt die Bar,
+ * die diesen Zeitpunkt enthält.
+ */
+export function linkTime(time, fromTimeframe) {
+  return Math.trunc(Number(time)) + Math.floor(secsOf(fromTimeframe) / 2);
+}
+
+/**
+ * Das sichtbare Zeitfenster `[start, end]` eines Charts, übersetzt für einen anderen
+ * Zeitrahmen. Die Ränder eines Fensters liegen auf Bar-Mitten (Index ± ½); die Mitte einer
+ * Bar liegt eine halbe Bar nach ihrem Beginn — bei zwei Zeitrahmen verschiebt sich das
+ * Fenster um die halbe Differenz, sonst wäre die Ansicht um bis zu eine halbe Bar versetzt.
+ */
+export function linkRange([start, end], fromTimeframe, toTimeframe) {
+  const shift = Math.round((secsOf(fromTimeframe) - secsOf(toTimeframe)) / 2);
+  return [Math.trunc(Number(start)) + shift, Math.trunc(Number(end)) + shift];
+}
+
+const sameRange = (a, b) => a && b && a[0] === b[0] && a[1] === b[1];
+
+/**
+ * Die Verknüpfung von Charts ohne Browser und ohne WASM — eine Tabelle von Gruppen mit
+ * Mitgliedern `{ timeframe(), range, setCrosshair(time|null), getRange(), setRange([s, e]) }`.
+ * Das Fadenkreuz geht an alle anderen der Gruppe, das Zeitfenster an alle anderen mit
+ * `range: true`. Ein Mitglied merkt sich sein zuletzt bekanntes Fenster (`lastRange`):
+ * was ihm ein anderes gesetzt hat, zählt nicht als eigene Änderung, also gibt es kein Echo.
+ */
+export function createLinkHub() {
+  const groups = new Map();
+  const peers = (member) =>
+    [...(groups.get(member.group) ?? [])].filter((other) => other !== member);
+  return {
+    /** Nimmt `member` in `group` auf (und holt es aus einer anderen). */
+    join(group, member) {
+      this.leave(member);
+      member.group = group;
+      if (!groups.has(group)) groups.set(group, new Set());
+      // Die Gruppe hat schon ein Zeitfenster: das neue Mitglied übernimmt es.
+      const adopted = member.range ? [...groups.get(group)].find((o) => o.range) : null;
+      const range = adopted?.getRange();
+      if (range) member.setRange(linkRange(range, adopted.timeframe(), member.timeframe()));
+      groups.get(group).add(member);
+      member.lastRange = member.range ? member.getRange() : null;
+    },
+    leave(member) {
+      const group = member.group;
+      if (group === undefined) return;
+      const others = peers(member);
+      groups.get(group)?.delete(member);
+      if (groups.get(group)?.size === 0) groups.delete(group);
+      member.group = undefined;
+      for (const other of others) other.setCrosshair(null);
+    },
+    /** Das Fadenkreuz von `member` steht auf `time` (Beginn einer Bar) oder ist weg (`null`). */
+    crosshair(member, time) {
+      const mapped = time === null || time === undefined ? null : linkTime(time, member.timeframe());
+      for (const other of peers(member)) other.setCrosshair(mapped);
+    },
+    /** `member` hat vielleicht sein Zeitfenster geändert; gibt `true`, wenn es weitergereicht wurde. */
+    range(member) {
+      if (!member.range || member.group === undefined) return false;
+      const range = member.getRange();
+      if (!range || sameRange(range, member.lastRange)) return false;
+      member.lastRange = range;
+      for (const other of peers(member).filter((o) => o.range)) {
+        const mapped = linkRange(range, member.timeframe(), other.timeframe());
+        if (sameRange(mapped, other.getRange())) continue;
+        other.setRange(mapped);
+        other.lastRange = other.getRange();
+      }
+      return true;
+    },
+  };
+}
+
+const linkHub = createLinkHub();
+
 /**
  * Bilder ohne Canvas: eine Beschreibung geht hinein, ein SVG-Dokument kommt heraus.
  * Läuft in Node, Workern und Browsern.
@@ -47,7 +134,7 @@ export const snapshot = {
    * @param {object} spec  `{ candles, timeframe?, theme?, palette?, candleStyle?,
    *   showVolume?, showGrid?, showLastPrice?, showScrollbar?, logScale?,
    *   timezoneOffsetMinutes?, indicators?, markers?, priceLines?, regime?, scoreStrip?,
-   *   tools?, visible? }`
+   *   htf?, tools?, visible? }`
    *   — Felder und Formate siehe `docs/guides/snapshots.md`
    * @param {object} [opts]
    * @param {number} [opts.width=800]
@@ -279,7 +366,17 @@ export async function createChart(canvas, options = {}) {
     notifyTools();
     notifyPriceLines();
     notifyReplay();
+    notifyRange();
     refreshCursor();
+  }
+
+  // Verknüpfung mit anderen Charts (`link`): Fadenkreuz und Zeitfenster gehen über den
+  // gemeinsamen `linkHub`. Das Fenster wird nur gelesen, solange es verknüpft ist — zwei
+  // Zahlen je Aufruf, kein JSON.
+  let linkMember = null;
+  const linkCrosshair = (event) => linkHub.crosshair(linkMember, event.time);
+  function notifyRange() {
+    if (linkMember?.range) linkHub.range(linkMember);
   }
 
   // Jede Eingabe kann den Zustand ändern: danach einen Frame anfordern. `wake` ist
@@ -562,6 +659,7 @@ export async function createChart(canvas, options = {}) {
     // Nachlauf nach einer Wischgeste fortschreiben; markiert den Zustand als
     // verändert, solange er sich bewegt.
     const moving = chart.tick(performance.now());
+    notifyRange();
     if (chart.isDirty()) draw();
     if (moving) frame = requestAnimationFrame(loop);
   };
@@ -883,6 +981,28 @@ export async function createChart(canvas, options = {}) {
         ),
     },
 
+    htf: {
+      /**
+       * Legt die Kerzen eines höheren Zeitrahmens über den Chart: `{ timeframe, style?,
+       * levels?, color? }`. `timeframe` (`'1h'`, `'4h'`, `'1d'`, `'1w'`, `'1M'` …) muss höher
+       * sein als der des Charts, sonst wirft der Aufruf. Der Chart rechnet selbst aus seinen
+       * Kerzen: Tage beginnen um Mitternacht der Chart-Zeitzone (`view.timezone`), Wochen am
+       * Montag; der laufende Abschnitt ist unvollständig und wächst mit neuen Bars mit — in
+       * einem Replay kennt er nur die sichtbare Vergangenheit. `style`: `'boxes'` (Standard,
+       * durchscheinende Kästen von Hoch bis Tief mit kräftigerem Körper) oder `'outline'`
+       * (Umrisse); gefärbt nach Richtung (Bull-/Bär-Farbe der Palette). `levels`: Auswahl aus
+       * `'prevHigh'`, `'prevLow'`, `'prevClose'` (Hoch, Tief, Schluss des vorigen Abschnitts)
+       * und `'open'` (Eröffnung des laufenden) — waagrechte Linien ab dem laufenden Abschnitt
+       * bis zum rechten Rand, beschriftet `PDH`, `PDL`, `PDC`, `D open` (Woche `W`, Monat `M`,
+       * sonst `P4h H`, `4h open`). `color` als Hex färbt alles in einer Farbe. Ein Wechsel auf
+       * einen Zeitrahmen, der nicht mehr höher ist (`view.timeframe`), nimmt sie weg.
+       */
+      set: (options) => chart.setHtf(JSON.stringify(options)),
+      clear: () => chart.clearHtf(),
+      /** Die gesetzte Überlagerung oder `null`. */
+      get: () => parse(chart.getHtf(), null),
+    },
+
     scoreStrip: {
       /**
        * Setzt den Score-Streifen: ein dünnes Pane zwischen Preischart und Indikator-Panes,
@@ -991,6 +1111,57 @@ export async function createChart(canvas, options = {}) {
     dataTable: (opts) => tableData(opts),
 
     /**
+     * Verknüpft diesen Chart mit allen anderen derselben `group` (ein Name). Sie teilen die
+     * **Zeit des Fadenkreuzes**: fährt man über einen Chart, steht auf den anderen eine
+     * senkrechte Linie bei derselben Zeit (ohne Preis- und Zeitmarke). Mit `{ range: true }`
+     * teilen sie auch das **sichtbare Zeitfenster**: Verschieben und Zoomen eines Charts
+     * bringt die anderen (mit `range: true`) auf dieselbe Zeitspanne. Gerechnet wird in
+     * Zeit, nicht in Bar-Indizes — Charts mit anderem Zeitrahmen oder Instrument passen
+     * zusammen (15m mit 4h). Wer beitritt, übernimmt das Zeitfenster der Gruppe. Eine
+     * Änderung, die ein anderer Chart gesetzt hat, wird nicht zurückgemeldet; ein ruhender
+     * Chart zeichnet nur, wenn sich bei ihm etwas ändert. `link(null)` löst die
+     * Verknüpfung (auch `destroy()` tut es). Gibt eine Funktion zum Lösen zurück.
+     *
+     * @param {string|null} group
+     * @param {{ range?: boolean }} [options]
+     */
+    link(group, { range = false } = {}) {
+      if (linkMember) {
+        crosshairListeners.delete(linkCrosshair);
+        linkHub.leave(linkMember);
+        chart.setCrosshairTime(undefined);
+        linkMember = null;
+        wake();
+      }
+      if (group === null || group === undefined) return () => {};
+      const readRange = () => {
+        const r = chart.getVisibleTimeRange();
+        return [Number(r[0]), Number(r[1])];
+      };
+      const member = {
+        range: Boolean(range),
+        timeframe: () => chart.getTimeframe(),
+        getRange: readRange,
+        // Nur zeichnen lassen, was sich geändert hat: ein ruhender Chart bleibt ruhig.
+        setCrosshair: (time) => {
+          chart.setCrosshairTime(time === null ? undefined : t(time));
+          if (chart.isDirty()) wake();
+        },
+        setRange: ([start, end]) => {
+          chart.setVisibleTimeRange(t(start), t(end));
+          wake();
+        },
+      };
+      linkMember = member;
+      linkHub.join(String(group), member);
+      crosshairListeners.add(linkCrosshair);
+      crosshairBar = undefined;
+      return () => {
+        if (linkMember === member) api.link(null);
+      };
+    },
+
+    /**
      * Ruft `cb({ time, bar, indicators })`, sobald die Bar unter dem Fadenkreuz wechselt
      * oder das Fadenkreuz den Chart verlässt. `bar` ist `{ open, high, low, close, volume }`;
      * `indicators` wie `indicators.valuesAt()`, `scoreStrip` wie `scoreStrip.at()` und `regime`
@@ -1052,6 +1223,7 @@ export async function createChart(canvas, options = {}) {
       textListeners.clear();
       priceLineListeners.clear();
       replayListeners.clear();
+      api.link(null);
       stopPlayback();
       if (frame !== null) cancelAnimationFrame(frame);
       for (const off of teardown) off();
@@ -1065,6 +1237,7 @@ export async function createChart(canvas, options = {}) {
     tools: ['armed', 'pendingText', 'all', 'selected', 'snap'],
     markers: ['get', 'at'],
     regime: ['get'],
+    htf: ['get'],
     scoreStrip: ['get', 'at'],
     priceLines: ['get'],
     compare: ['all'],

@@ -377,6 +377,8 @@ pub fn render_chart(state: &mut ChartState, extras: &RenderExtras, renderer: &mu
 
     // Regime-Bänder liegen ganz hinten: hinter Szenen, Volumen und Kerzen.
     super::explain::render_regime_bands(state, renderer, main_height);
+    // Die Kästen des höheren Zeitrahmens darüber, aber noch hinter den Kerzen.
+    super::htf::render_htf_boxes(state, renderer);
 
     // Chartkit-Szenen in zwei Durchgängen: Flächen (`z_order` ≤ 0, etwa Zonen)
     // liegen hinter den Kerzen, Linien, Marker und Beschriftungen davor.
@@ -662,6 +664,7 @@ pub fn render_chart(state: &mut ChartState, extras: &RenderExtras, renderer: &mu
     render_selected_tool_highlights(state, renderer);
     super::tool_interaction::render_tool_preview(state, renderer);
     super::annotations::render_price_lines(state, renderer);
+    super::htf::render_htf_levels(state, renderer);
     renderer.clear_clip();
 
     render_last_price_line(state, main_height, renderer);
@@ -690,6 +693,26 @@ pub fn render_chart(state: &mut ChartState, extras: &RenderExtras, renderer: &mu
         }
         if crosshair.x <= plot_w {
             renderer.draw_horizontal_line(crosshair.y, 0.0, plot_w, &color, 1.0);
+        }
+    }
+
+    // Das Fadenkreuz eines verknüpften Charts: nur die senkrechte Linie.
+    if state.options.show_crosshair && !state.crosshair.visible {
+        if let Some(time) = state.crosshair_time() {
+            let vp = &state.viewport;
+            let x = match vp.bar_index().containing_index(time) {
+                Some(bar) => vp.bar_to_x(bar as f64),
+                None => vp.time_to_x(time),
+            };
+            if x.is_finite() && x >= 0.0 && x <= vp.plot_width() {
+                renderer.draw_vertical_line(
+                    x,
+                    0.0,
+                    vp.dimensions.height as f64,
+                    &state.options.crosshair_color,
+                    1.0,
+                );
+            }
         }
     }
 

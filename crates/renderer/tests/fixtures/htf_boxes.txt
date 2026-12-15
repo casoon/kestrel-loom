@@ -1,0 +1,12 @@
+rect (33.45,95.09) 77.18x173.15 fill=true stroke=false w=0.00
+rect (33.45,133.33) 77.18x71.98 fill=true stroke=false w=0.00
+rect (111.63,27.43) 133.02x211.96 fill=true stroke=false w=0.00
+rect (111.63,205.31) 133.02x18.73 fill=true stroke=false w=0.00
+rect (245.65,146.12) 133.02x194.61 fill=true stroke=false w=0.00
+rect (245.65,224.04) 133.02x38.39 fill=true stroke=false w=0.00
+rect (379.67,37.88) 133.02x296.78 fill=true stroke=false w=0.00
+rect (379.67,136.53) 133.02x125.90 fill=true stroke=false w=0.00
+rect (513.69,102.73) 133.02x221.07 fill=true stroke=false w=0.00
+rect (513.69,136.53) 133.02x13.84 fill=true stroke=false w=0.00
+rect (647.71,54.29) 54.84x125.50 fill=true stroke=false w=0.00
+rect (647.71,93.01) 54.84x57.35 fill=true stroke=false w=0.00

@@ -1302,3 +1302,61 @@ fn snapshots_include_regime_and_score_strip() {
     assert!(explained.contains("Score"));
     assert!(explained.len() > plain.len());
 }
+
+// --- Höherer Zeitrahmen und verknüpfte Charts ---
+
+#[wasm_bindgen_test]
+fn the_higher_timeframe_is_set_read_cleared_and_refused_when_not_higher() {
+    let mut chart = chart_with_data(80);
+    chart
+        .set_htf(r##"{"timeframe":"1h","style":"outline","levels":["prevHigh","open"],"color":"#ff8800"}"##)
+        .unwrap();
+    let json: serde_json::Value = serde_json::from_str(&chart.get_htf()).unwrap();
+    assert_eq!(json["timeframe"], "1h");
+    assert_eq!(json["style"], "outline");
+    assert_eq!(json["levels"][1], "open");
+    // Das Bild enthält die Überlagerung.
+    let svg = chart.snapshot_svg();
+    assert!(svg.contains("P1h H") && svg.contains("1h open"));
+
+    // Nicht höher als der Chart (5m), unbekannt oder kaputt: Fehler, die alte bleibt.
+    assert!(chart.set_htf(r#"{"timeframe":"5m"}"#).is_err());
+    assert!(chart.set_htf(r#"{"timeframe":"15m","style":"x"}"#).is_err());
+    assert!(chart.set_htf("kein json").is_err());
+    assert!(chart.get_htf().contains("outline"));
+
+    // Ein Wechsel auf einen gleich hohen Zeitrahmen nimmt sie weg.
+    chart.set_timeframe("1h").unwrap();
+    assert_eq!(chart.get_htf(), "null");
+    chart.set_htf(r#"{"timeframe":"4h"}"#).unwrap();
+    chart.clear_htf();
+    assert_eq!(chart.get_htf(), "null");
+}
+
+#[wasm_bindgen_test]
+fn a_foreign_crosshair_time_draws_a_line_without_a_price_box() {
+    let mut chart = chart_with_data(50);
+    let plain = chart.snapshot_svg();
+    chart.set_crosshair_time(Some(T0 + 10 * 300));
+    assert!(chart.is_dirty());
+    let linked = chart.snapshot_svg();
+    assert_ne!(plain, linked, "die Linie steht im Bild");
+    // Weder Preis- noch Zeitmarke: dieselben Texte wie ohne.
+    assert_eq!(
+        plain.matches("<text").count(),
+        linked.matches("<text").count()
+    );
+    chart.set_crosshair_time(None);
+    assert_eq!(chart.snapshot_svg(), plain);
+}
+
+#[wasm_bindgen_test]
+fn the_visible_time_range_is_read_and_set() {
+    let mut chart = chart_with_data(100);
+    chart.set_visible_time_range(T0 + 20 * 300, T0 + 60 * 300);
+    assert!(chart.is_dirty());
+    assert_eq!(
+        chart.get_visible_time_range(),
+        vec![T0 + 20 * 300, T0 + 60 * 300]
+    );
+}

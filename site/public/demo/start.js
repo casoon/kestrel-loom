@@ -32,6 +32,12 @@ const L = de
       explainSet: (bands, hits) =>
         `Erklären: ${bands} Regime-Bänder, ${hits} Signale mit Begründung (Maus darüber). Demo-Heuristik, kein Indikator: Effizienzquotient über 20 Bars und Steigung der EMA 20; der Score ist der Abstand des Schlusses zur EMA 20.`,
       explainOff: 'Erklärung entfernt.',
+      htfSet: (tf, levels) =>
+        `Höherer Zeitrahmen ${tf}: Kästen von Hoch bis Tief mit Körper${levels ? ', dazu Hoch, Tief, Schluss des vorigen und Eröffnung des laufenden Abschnitts' : ''}. Der Chart rechnet sie aus seinen Bars; der letzte Kasten wächst mit.`,
+      htfOff: 'Höherer Zeitrahmen entfernt.',
+      linkedOn:
+        'Verknüpfte 1h-Ansicht: dieselben Bars zu Stundenkerzen zusammengefasst. Fadenkreuz und Zeitfenster beider Charts laufen gemeinsam, nach Zeit gerechnet.',
+      linkedOff: 'Verknüpfte Ansicht entfernt.',
       regimeTrendUp: 'Trend ↑',
       regimeTrendDown: 'Trend ↓',
       regimeRange: 'Range',
@@ -89,6 +95,12 @@ const L = de
       explainSet: (bands, hits) =>
         `Explain: ${bands} regime bands, ${hits} signals with their reason (hover a marker). A demo heuristic, not an indicator: efficiency ratio over 20 bars and the slope of EMA 20; the score is the distance of the close from EMA 20.`,
       explainOff: 'Explanation removed.',
+      htfSet: (tf, levels) =>
+        `Higher timeframe ${tf}: boxes from high to low with the body${levels ? ', plus the previous high, low and close and the current open' : ''}. The chart aggregates them from its own bars; the last box grows with them.`,
+      htfOff: 'Higher timeframe removed.',
+      linkedOn:
+        'Linked 1h view: the same bars folded into hourly candles. Crosshair and time range of both charts move together, mapped by time.',
+      linkedOff: 'Linked view removed.',
       regimeTrendUp: 'Trend ↑',
       regimeTrendDown: 'Trend ↓',
       regimeRange: 'Range',
@@ -129,6 +141,26 @@ const workspace = $('demo-workspace');
 // --- Synthetic bars ----------------------------------------------------------------
 
 const SECONDS = { '1m': 60, '5m': 300, '15m': 900, '1h': 3600 };
+// The higher timeframes the select offers; only those above the chart's own apply.
+const HTF_SECONDS = { '1h': 3600, '4h': 14400, '1d': 86400 };
+
+// Folds bars into hourly candles (hour boundaries in UTC, like the chart's default zone).
+function hourly(source) {
+  const out = [];
+  for (const bar of source) {
+    const time = Math.floor(bar.time / 3600) * 3600;
+    const last = out.at(-1);
+    if (last?.time === time) {
+      last.h = Math.max(last.h, bar.h);
+      last.l = Math.min(last.l, bar.l);
+      last.c = bar.c;
+      last.v += bar.v;
+    } else {
+      out.push({ ...bar, time });
+    }
+  }
+  return out;
+}
 
 // Deterministic candles per timeframe: every load shows the same chart. Start on a
 // round bar boundary, so the axis labels sit on whole minutes and hours.
@@ -231,6 +263,8 @@ try {
     chart.view.fit();
     chart.view.priceLocked(false);
     pointerTime = null;
+    placeLinkedData();
+    placeHtf();
     showQuote();
     placePosition();
     placeExplain();
@@ -240,6 +274,10 @@ try {
   const followTheme = () => {
     chart.view.theme(isDark());
     chart.view.palette(palette());
+    if (linked) {
+      linked.view.theme(isDark());
+      linked.view.palette(palette());
+    }
     renderActive();
   };
   new MutationObserver(followTheme).observe(document.documentElement, {
@@ -666,6 +704,66 @@ try {
     tip.style.top = `${Math.max(4, Math.min(y + 16, box.height - tip.offsetHeight - 4))}px`;
   });
 
+  // --- Higher timeframe --------------------------------------------------------------
+
+  // The chart aggregates the higher timeframe from its own bars (days start at midnight
+  // of the chart's time zone, weeks on Monday); the page only picks which one to show.
+  // Timeframes that are not above the chart's are disabled, and the chart itself drops an
+  // overlay that stops being higher when the timeframe changes.
+  const htfSelect = $('demo-htf');
+  let htfLevelsOn = false;
+  function placeHtf() {
+    for (const option of htfSelect.options) {
+      option.disabled = option.value !== 'off' && HTF_SECONDS[option.value] <= SECONDS[tf];
+    }
+    if (htfSelect.selectedOptions[0]?.disabled) htfSelect.value = 'off';
+    if (htfSelect.value === 'off') {
+      chart.htf.clear();
+      return;
+    }
+    chart.htf.set({
+      timeframe: htfSelect.value,
+      style: 'boxes',
+      levels: htfLevelsOn ? ['prevHigh', 'prevLow', 'prevClose', 'open'] : [],
+    });
+  }
+  htfSelect.addEventListener('change', () => {
+    placeHtf();
+    status.textContent = htfSelect.value === 'off' ? L.htfOff : L.htfSet(htfSelect.value, htfLevelsOn);
+  });
+
+  // --- Linked 1h view ----------------------------------------------------------------
+
+  // A second chart under the first, created on demand: the same bars as hourly candles.
+  // `link` shares the crosshair time and the visible time range; the ranges are mapped
+  // by time, so 5-minute bars and hourly bars line up.
+  let linked = null;
+  const linkedBox = $('demo-linked-box');
+  function placeLinkedData() {
+    if (!linked) return;
+    linked.data.set(hourly(bars));
+    linked.view.fit();
+  }
+  async function showLinked() {
+    linkedBox.hidden = false;
+    linked = await createChart($('demo-chart-linked'), {
+      timeframe: '1h',
+      dark: isDark(),
+      palette: palette(),
+    });
+    linked.view.rightOffset(4);
+    placeLinkedData();
+    // Both join after their data is there: the newcomer takes over the main chart's range.
+    chart.link('demo', { range: true });
+    linked.link('demo', { range: true });
+  }
+  function hideLinked() {
+    chart.link(null);
+    linked?.destroy();
+    linked = null;
+    linkedBox.hidden = true;
+  }
+
   // --- View switches -----------------------------------------------------------------
 
   const toggleActions = {
@@ -682,6 +780,26 @@ try {
     signals: (on) => {
       signalsOn = on;
       placeSignals();
+    },
+    htfLevels: (on) => {
+      htfLevelsOn = on;
+      placeHtf();
+      if (htfSelect.value !== 'off') status.textContent = L.htfSet(htfSelect.value, on);
+    },
+    linked: async (on) => {
+      if (on) {
+        try {
+          await showLinked();
+          status.textContent = L.linkedOn;
+        } catch (err) {
+          hideLinked();
+          toggleInput('linked').checked = false;
+          status.textContent = L.failed(err);
+        }
+      } else {
+        hideLinked();
+        status.textContent = L.linkedOff;
+      }
     },
     explain: (on) => {
       explainOn = on;
@@ -957,10 +1075,10 @@ try {
 
   // A link brings its timeframe: read it first (a bad link is ignored later, with a message),
   // load that series, then lay the state over the bars.
-  const linked = hashState();
-  if (linked) {
+  const fromLink = hashState();
+  if (fromLink) {
     try {
-      chart.state.fromUrl(linked);
+      chart.state.fromUrl(fromLink);
       const wanted = chart.view.timeframe();
       if (SECONDS[wanted]) tf = wanted;
     } catch {
@@ -970,9 +1088,9 @@ try {
   loadBars();
   let startMessage = null;
   let restored = false;
-  if (linked !== null) {
+  if (fromLink !== null) {
     try {
-      chart.state.fromUrl(linked);
+      chart.state.fromUrl(fromLink);
       syncFromChart();
       restored = true;
       startMessage = L.linkRestored;
@@ -986,7 +1104,7 @@ try {
     refresh();
   }
 
-  for (const el of all('#demo-workspace button, #demo-workspace input')) el.disabled = false;
+  for (const el of all('#demo-workspace button, #demo-workspace input, #demo-workspace select')) el.disabled = false;
   workspace.dataset.ready = 'true';
   syncReplay();
   status.textContent = startMessage ?? L.running(bars.length, catalog.length, families.size);

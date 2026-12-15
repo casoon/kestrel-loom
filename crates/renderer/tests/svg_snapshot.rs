@@ -418,3 +418,41 @@ fn regime_and_score_strip_come_through_the_json_entry_point() {
     assert!(render_svg_json(&json.replace("\"min\": 0", "\"min\": 1"), 400, 300).is_err());
     assert!(render_svg_json(&json.replace("trend-down", ""), 400, 300).is_err());
 }
+
+fn htf_spec() -> SnapshotSpec {
+    let mut spec = base_spec(120);
+    spec.htf = Some(
+        serde_json::from_str(
+            r#"{ "timeframe": "1h", "style": "boxes", "levels": ["prevHigh", "prevLow", "open"] }"#,
+        )
+        .unwrap(),
+    );
+    spec
+}
+
+#[test]
+fn the_higher_timeframe_overlay_is_stable() {
+    let svg = render_svg(&htf_spec(), 800, 400).unwrap();
+    check_well_formed(&svg);
+    assert!(svg.contains("P1h H") && svg.contains("1h open"));
+    assert_golden("svg_htf_boxes_and_levels", &svg);
+}
+
+#[test]
+fn the_higher_timeframe_comes_through_the_json_entry_point() {
+    let json = r##"{
+        "timeframe": "5m",
+        "htf": { "timeframe": "1h", "style": "outline", "color": "#ff8800" },
+        "candles": [
+            {"time": 0, "o": 10, "h": 12, "l": 9, "c": 11, "v": 1},
+            {"time": 300, "o": 11, "h": 13, "l": 10, "c": 12, "v": 1},
+            {"time": 3600, "o": 12, "h": 12.5, "l": 8, "c": 9, "v": 1}
+        ]
+    }"##;
+    let svg = render_svg_json(json, 400, 300).unwrap();
+    check_well_formed(&svg);
+    assert!(svg.contains("#ff8800"));
+    // Nicht höher als der Chart, oder unbekannt: ein Fehler statt eines stillen Bildes.
+    assert!(render_svg_json(&json.replace("\"1h\"", "\"5m\""), 400, 300).is_err());
+    assert!(render_svg_json(&json.replace("\"outline\"", "\"fancy\""), 400, 300).is_err());
+}
