@@ -568,9 +568,11 @@ try {
     if (e.newState !== 'closed') return;
     const id = settingsId;
     settingsId = null;
-    // Esc and the buttons return the focus to the row's gear; a click elsewhere keeps its own.
+    // Esc and the buttons return the focus to the row's name (the gear is invisible until the
+    // row is hovered or focused, and an invisible button takes no focus); a click elsewhere
+    // keeps its own.
     if (document.activeElement === document.body || pop.contains(document.activeElement)) {
-      legendRows.querySelector(`[data-id="${CSS.escape(id)}"] .gear`)?.focus();
+      legendRows.querySelector(`[data-id="${CSS.escape(id)}"] .name`)?.focus();
     }
   });
 
