@@ -920,3 +920,90 @@ fn the_price_format_round_trips_and_rejects_invalid_values() {
     chart.set_price_format("null").unwrap();
     assert_eq!(chart.get_price_format(), "null");
 }
+
+fn replay_state(chart: &WasmChart) -> serde_json::Value {
+    serde_json::from_str(&chart.get_replay_state()).unwrap()
+}
+
+fn indicator_values(chart: &mut WasmChart) -> String {
+    // Werte der letzten sichtbaren Bar: die gezeichneten Reihen aller Instanzen.
+    chart.get_values_at(None)
+}
+
+#[wasm_bindgen_test]
+fn replay_shows_only_the_past_and_stop_restores_everything() {
+    let mut chart = chart_with_data(200);
+    for name in ["sma", "rsi", "macd", "supertrend", "zigzag"] {
+        chart.add_indicator_pane(name, "{}").unwrap();
+    }
+    let all = chart.get_candles();
+    let full = indicator_values(&mut chart);
+    let revision = chart.get_replay_revision();
+
+    chart.replay_start(1_600_000_000 + 100 * 300).unwrap();
+    assert_ne!(chart.get_replay_revision(), revision);
+    let state = replay_state(&chart);
+    assert_eq!(state["active"], true);
+    assert_eq!(state["index"], 100);
+    assert_eq!(state["total"], 200);
+    assert_eq!(state["time"], 1_600_000_000 + 100 * 300);
+
+    let n = |chart: &WasmChart| {
+        serde_json::from_str::<Vec<serde_json::Value>>(&chart.get_candles())
+            .unwrap()
+            .len()
+    };
+    assert_eq!(n(&chart), 101);
+    assert!(chart.replay_step(5).unwrap());
+    assert_eq!(n(&chart), 106);
+
+    // Werte an Bar 105 im Replay = Werte eines frischen Charts mit nur 0..=105.
+    let during = indicator_values(&mut chart);
+    let mut fresh = WasmChart::new(800, 400, "5m").unwrap();
+    let head: Vec<serde_json::Value> = serde_json::from_str(&all).unwrap();
+    fresh
+        .set_candles(&serde_json::to_string(&head[..106]).unwrap())
+        .unwrap();
+    for name in ["sma", "rsi", "macd", "supertrend", "zigzag"] {
+        fresh.add_indicator_pane(name, "{}").unwrap();
+    }
+    assert_eq!(during, indicator_values(&mut fresh));
+
+    // zurück und wieder vor ergibt dieselben Werte
+    assert!(chart.replay_back(30).unwrap());
+    assert!(chart.replay_step(30).unwrap());
+    assert_eq!(indicator_values(&mut chart), during);
+
+    chart.replay_stop();
+    assert_eq!(replay_state(&chart)["active"], false);
+    assert_eq!(chart.get_candles(), all);
+    assert_eq!(indicator_values(&mut chart), full);
+}
+
+#[wasm_bindgen_test]
+fn replay_errors_and_data_updates() {
+    let mut chart = chart_with_data(50);
+    assert!(chart.replay_step(1).is_err(), "ohne Start kein Schritt");
+    assert!(
+        chart.replay_start(1_500_000_000).is_err(),
+        "vor der ersten Kerze"
+    );
+    assert_eq!(replay_state(&chart)["active"], false);
+
+    chart.replay_start(1_600_000_000 + 10 * 300).unwrap();
+    // Eine neue Kerze beendet das Replay; die Serie ist danach vollständig plus die neue.
+    chart.add_candle(1_600_000_000 + 50 * 300, 1.0, 2.0, 0.5, 1.5, 10.0);
+    assert_eq!(replay_state(&chart)["active"], false);
+    let n: Vec<serde_json::Value> = serde_json::from_str(&chart.get_candles()).unwrap();
+    assert_eq!(n.len(), 51);
+
+    chart.replay_start(1_600_000_000 + 10 * 300).unwrap();
+    chart.set_candles(&candles(20)).unwrap();
+    assert_eq!(replay_state(&chart)["active"], false);
+
+    chart.replay_start(1_600_000_000 + 5 * 300).unwrap();
+    chart.append_candles(&candles(25)).unwrap();
+    assert_eq!(replay_state(&chart)["active"], false);
+    let n: Vec<serde_json::Value> = serde_json::from_str(&chart.get_candles()).unwrap();
+    assert_eq!(n.len(), 25);
+}

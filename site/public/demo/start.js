@@ -31,6 +31,11 @@ const L = de
       signalsOff: 'Signale entfernt.',
       long: 'Long',
       short: 'Short',
+      play: 'Abspielen',
+      pause: 'Pause',
+      replayAt: (time, left) =>
+        `Replay ${time}: ${left === 0 ? 'Ende der Serie' : `noch ${left} Bars`}. Indikatoren kennen nur die Vergangenheit.`,
+      replayEnded: 'Replay beendet, alle Bars sind wieder da.',
       running: (b, c, f) => `Läuft: ${b} Bars, ${c} Indikatoren in ${f} Familien aus kestrel-chartkit.`,
       failed: (e) => `Der Chart konnte nicht starten: ${e}`,
       hints: {
@@ -68,6 +73,11 @@ const L = de
       signalsOff: 'Signals removed.',
       long: 'Long',
       short: 'Short',
+      play: 'Play',
+      pause: 'Pause',
+      replayAt: (time, left) =>
+        `Replay ${time}: ${left === 0 ? 'end of the series' : `${left} bars left`}. Indicators know only the past.`,
+      replayEnded: 'Replay ended, all bars are back.',
       running: (b, c, f) => `Running: ${b} bars, ${c} indicators in ${f} families from kestrel-chartkit.`,
       failed: (e) => `The chart could not start: ${e}`,
       hints: {
@@ -183,6 +193,7 @@ try {
     chart.data.set(bars);
     chart.view.fit();
     chart.view.priceLocked(false);
+    pointerTime = null;
     showQuote();
     placePosition();
     placeSignals();
@@ -201,9 +212,14 @@ try {
 
   // --- Quote and legend --------------------------------------------------------------
 
+  // The newest bar the chart shows: the replay point while a replay runs.
+  const shownCount = () => {
+    const replay = chart.replay.state();
+    return replay.active ? replay.index + 1 : bars.length;
+  };
   const showQuote = () => {
-    const last = bars.at(-1);
-    const prev = bars.at(-2) ?? last;
+    const last = bars[shownCount() - 1];
+    const prev = bars[shownCount() - 2] ?? last;
     const change = ((last.c - prev.c) / prev.c) * 100;
     $('demo-last').textContent = fmt(last.c);
     const el = $('demo-change');
@@ -214,9 +230,10 @@ try {
   const legend = $('demo-legend');
   // The last chart.onCrosshair event, or null while the pointer is off the chart.
   let hover = null;
+  let pointerTime = null; // time of the last bar the pointer touched
   const esc = (text) => String(text).replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
   const updateLegend = () => {
-    const last = bars.at(-1);
+    const last = bars[shownCount() - 1];
     if (!last) return;
     // The chart supplies bar and indicator values; off the chart they are those of the last bar.
     const bar = hover?.bar ?? { open: last.o, high: last.h, low: last.l, close: last.c, volume: last.v };
@@ -244,6 +261,8 @@ try {
   };
   chart.onCrosshair((event) => {
     hover = event.time === null ? null : event;
+    // The toolbar is off the chart: remember where the pointer was for the replay start.
+    if (hover) pointerTime = hover.time;
     updateLegend();
   });
 
@@ -628,6 +647,53 @@ try {
     setToggle('lock', false);
   });
 
+  // --- Replay ------------------------------------------------------------------------
+
+  // The chart holds the full series aside and shows only the bars up to the replay point,
+  // so indicators, markers and the scales see just the past. The wrapper owns the clock
+  // for "play"; this section only drives the buttons and reads the state back.
+  let speed = 1;
+  const replayButton = (name) => document.querySelector(`[data-replay="${name}"]`);
+  const syncReplay = (state = chart.replay.state()) => {
+    const { active, playing, index, total, time } = state;
+    for (const name of ['back', 'step', 'play', 'stop']) replayButton(name).disabled = !active;
+    const play = replayButton('play');
+    play.textContent = playing ? L.pause : L.play;
+    play.setAttribute('aria-pressed', playing ? 'true' : 'false');
+    // Fast playback would flood a live region.
+    status.setAttribute('aria-live', playing ? 'off' : 'polite');
+    if (active) status.textContent = L.replayAt(timeText(time), total - 1 - index);
+    showQuote();
+    updateLegend();
+  };
+  let wasActive = false;
+  chart.onReplay((state) => {
+    if (wasActive && !state.active) status.textContent = L.replayEnded;
+    wasActive = state.active;
+    syncReplay(state);
+    if (!state.active) status.setAttribute('aria-live', 'polite');
+  });
+  replayButton('start').addEventListener('click', () => {
+    // Where the pointer last was, else 100 bars back.
+    const from = pointerTime ?? bars[Math.max(0, bars.length - 101)].time;
+    chart.replay.start(from);
+  });
+  replayButton('back').addEventListener('click', () => chart.replay.back());
+  replayButton('step').addEventListener('click', () => chart.replay.step());
+  replayButton('play').addEventListener('click', () => {
+    if (chart.replay.state().playing) chart.replay.pause();
+    else chart.replay.play(speed);
+  });
+  replayButton('stop').addEventListener('click', () => chart.replay.stop());
+  for (const button of all('[data-speed]')) {
+    button.addEventListener('click', () => {
+      speed = Number(button.dataset.speed);
+      press('[data-speed]', button);
+      // A running playback takes the new speed at once.
+      if (chart.replay.state().playing) chart.replay.play(speed);
+    });
+  }
+
   // --- Start -------------------------------------------------------------------------
 
   loadBars();
@@ -636,6 +702,7 @@ try {
 
   for (const el of all('#demo-workspace button, #demo-workspace input')) el.disabled = false;
   workspace.dataset.ready = 'true';
+  syncReplay();
   status.textContent = L.running(bars.length, catalog.length, families.size);
 } catch (err) {
   status.textContent = L.failed(err);

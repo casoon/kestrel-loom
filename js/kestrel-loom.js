@@ -196,6 +196,52 @@ export async function createChart(canvas, options = {}) {
     }
   }
 
+  // Replay: Zustand und Ablauf liegen im Kern; der Takt fürs Abspielen gehört der Hülle.
+  // Der Kern zählt die Änderungen, hier wird nur verglichen. Die Abspielschleife hängt an
+  // einem eigenen `requestAnimationFrame` und existiert nur, solange `play` läuft — im
+  // Leerlauf ist sie weg, und die Zeichenschleife schläft weiter.
+  const replayListeners = new Set();
+  let replayRevision = chart.getReplayRevision();
+  let playback = null; // { rate, last, carry, id }
+  const replayState = () => ({
+    ...parse(chart.getReplayState(), { active: false, index: 0, time: null, total: 0 }),
+    playing: playback !== null,
+  });
+  function emitReplay() {
+    if (replayListeners.size === 0) return;
+    const state = replayState();
+    for (const cb of [...replayListeners]) cb(state);
+  }
+  function stopPlayback() {
+    if (!playback) return false;
+    cancelAnimationFrame(playback.id);
+    playback = null;
+    return true;
+  }
+  function notifyReplay() {
+    const revision = chart.getReplayRevision();
+    if (revision === replayRevision) return;
+    replayRevision = revision;
+    // Ein Ende von außen (neue Daten) oder am Ende der Serie hält das Abspielen an.
+    const info = parse(chart.getReplayState(), { active: false });
+    if (playback && (!info.active || info.index >= info.total - 1)) stopPlayback();
+    emitReplay();
+  }
+  const pump = (now) => {
+    if (!playback) return;
+    playback.carry += ((now - playback.last) * playback.rate) / 1000;
+    playback.last = now;
+    const n = Math.floor(playback.carry);
+    if (n >= 1) {
+      playback.carry -= n;
+      chart.replayStep(n);
+      settle();
+      wake();
+      if (!playback) return;
+    }
+    playback.id = requestAnimationFrame(pump);
+  };
+
   // Beobachter der Preislinien: ein Ziehen meldet `{ id, price, phase }` (`'move'`
   // laufend, `'end'` beim Loslassen). Der Kern sammelt die Meldungen; hier werden sie
   // nur abgeholt.
@@ -220,6 +266,7 @@ export async function createChart(canvas, options = {}) {
   function settle() {
     notifyTools();
     notifyPriceLines();
+    notifyReplay();
     refreshCursor();
   }
 
@@ -527,6 +574,57 @@ export async function createChart(canvas, options = {}) {
       artifacts: (on) => chart.setIndicatorArtifactsEnabled(on !== false),
     },
 
+    /**
+     * Replay ohne Blick in die Zukunft. Solange es läuft, kennt der Chart nur die Kerzen
+     * bis zum Replay-Punkt (die ganze Serie liegt beiseite): Indikatoren, Marker, Preisachse
+     * und Zeitleiste sehen nur die sichtbare Vergangenheit; Zeichnungen bleiben. Die Ansicht
+     * folgt der neuesten Bar wie bei Live-Daten. Neue Daten (`data.set`, `data.append`,
+     * `data.add`, `data.updateLast`) beenden das Replay; `data.all()` liefert währenddessen
+     * nur die sichtbaren Kerzen.
+     */
+    replay: {
+      /**
+       * Beginnt bei der Bar, die `fromTime` (Sekunden) enthält. Wirft, wenn es bis dahin
+       * keine Kerze gibt. Läuft schon eines, springt es auf den neuen Punkt.
+       */
+      start: (fromTime) => {
+        stopPlayback();
+        chart.replayStart(t(fromTime));
+      },
+      /** `n` Bars weiter; `true`, wenn sich etwas bewegt hat (am Ende der Serie nicht). */
+      step: (n = 1) => chart.replayStep(Math.max(1, Math.trunc(n))),
+      /** `n` Bars zurück (mindestens eine bleibt); die Indikatoren bauen sich neu auf. */
+      back: (n = 1) => chart.replayBack(Math.max(1, Math.trunc(n))),
+      /** Spielt mit `barsPerSecond` Bars je Sekunde ab, bis `pause`, `stop` oder das Ende. */
+      play: (barsPerSecond = 1) => {
+        const rate = Number(barsPerSecond);
+        if (!(rate > 0) || !Number.isFinite(rate)) throw new Error('barsPerSecond muss > 0 sein');
+        const info = parse(chart.getReplayState(), { active: false });
+        if (!info.active) throw new Error('Kein Replay aktiv');
+        const wasPlaying = playback !== null;
+        stopPlayback();
+        if (info.index >= info.total - 1) {
+          if (wasPlaying) emitReplay();
+          return;
+        }
+        playback = { rate, last: performance.now(), carry: 0, id: requestAnimationFrame(pump) };
+        if (!wasPlaying) emitReplay();
+      },
+      /** Hält das Abspielen an; der Replay-Punkt bleibt. */
+      pause: () => {
+        if (stopPlayback()) emitReplay();
+      },
+      /** Beendet das Replay: ganze Serie und frühere Ansicht kommen zurück. */
+      stop: () => {
+        const wasPlaying = stopPlayback();
+        chart.replayStop();
+        // Ohne laufendes Replay ändert sich der Zähler nicht, das Anhalten aber schon.
+        if (wasPlaying && chart.getReplayRevision() === replayRevision) emitReplay();
+      },
+      /** `{ active, playing, index, time, total }` — `index` der neueste sichtbare Bar der ganzen Serie. */
+      state: () => replayState(),
+    },
+
     scene: {
       /** Legt eine Chartkit-Szene über den Chart (Objekt oder JSON-String). */
       set: (scene) =>
@@ -681,6 +779,16 @@ export async function createChart(canvas, options = {}) {
       return () => priceLineListeners.delete(cb);
     },
 
+    /**
+     * Ruft `cb({ active, playing, index, time, total })` bei jedem Start, Schritt, Zurück,
+     * Ende und Wechsel zwischen Abspielen und Pause des Replays (wie `replay.state()`),
+     * auch wenn neue Daten es beenden. Gibt eine Funktion zum Abmelden zurück.
+     */
+    onReplay(cb) {
+      replayListeners.add(cb);
+      return () => replayListeners.delete(cb);
+    },
+
     /** Ereignisse abhängen, Schleife stoppen, WASM-Objekt freigeben. */
     destroy() {
       running = false;
@@ -688,6 +796,8 @@ export async function createChart(canvas, options = {}) {
       toolsListeners.clear();
       textListeners.clear();
       priceLineListeners.clear();
+      replayListeners.clear();
+      stopPlayback();
       if (frame !== null) cancelAnimationFrame(frame);
       for (const off of teardown) off();
       chart.free();
@@ -701,6 +811,7 @@ export async function createChart(canvas, options = {}) {
     markers: ['get', 'at'],
     priceLines: ['get'],
     compare: ['all'],
+    replay: ['state'],
     state: ['export'],
   };
   for (const [name, group] of Object.entries(api)) {

@@ -1,5 +1,6 @@
 //! Chart State Management - Central state container for the chart engine
 
+use super::replay::{ReplayInfo, ReplaySession};
 use super::types::{Candle, Seconds, SessionConfig, Timeframe};
 use super::viewport::{BarRange, PriceRange, TimeRange, Viewport};
 use crate::primitives::{CandleStyle, Color};
@@ -290,6 +291,11 @@ pub struct ChartState {
     pub price_format: PriceFormat,
     /// Größte Stellenzahl der geladenen OHLC-Werte, höchstens 8.
     data_decimals: usize,
+    /// Laufendes Replay: die verborgene Serie und die Ansicht davor.
+    replay: Option<ReplaySession>,
+    /// Zählt jede Änderung des Replay-Zustands, damit die Einbettung `onReplay` meldet,
+    /// ohne zu fragen.
+    replay_revision: u32,
     pub(super) price_line_drag: Option<super::annotations::PriceLineDrag>,
     pub(super) price_line_events: Vec<super::annotations::PriceLineEvent>,
     dirty: bool,
@@ -317,6 +323,8 @@ impl ChartState {
             price_lines: Vec::new(),
             price_format: PriceFormat::default(),
             data_decimals: 0,
+            replay: None,
+            replay_revision: 0,
             price_line_drag: None,
             price_line_events: Vec::new(),
             dirty: true,
@@ -377,6 +385,10 @@ impl ChartState {
 
     /// Set candle data and auto-fit viewport
     pub fn set_candles(&mut self, candles: Vec<Candle>) {
+        // Neue Daten gewinnen: ein laufendes Replay endet, ohne die alte Serie zurückzulegen.
+        if self.replay.take().is_some() {
+            self.replay_revision = self.replay_revision.wrapping_add(1);
+        }
         self.candles = candles;
         self.recompute_precision();
         self.viewport.sync_bars(&self.candles);
@@ -394,6 +406,7 @@ impl ChartState {
     /// mit den neuen Bars mit. Der Preisbereich wächst nur, wenn eine neue Kerze
     /// ihn sprengt, und nur solange er nicht gesperrt ist.
     pub fn replace_candles_keep_view(&mut self, candles: Vec<Candle>) {
+        self.replay_stop();
         if self.candles.is_empty() || candles.is_empty() {
             self.set_candles(candles);
             return;
@@ -441,6 +454,7 @@ impl ChartState {
 
     /// Add a single candle (for real-time updates)
     pub fn add_candle(&mut self, candle: Candle) {
+        self.replay_stop();
         let time = candle.time;
         self.note_precision(&candle);
         // Check if we should update the last candle or add a new one
@@ -456,6 +470,141 @@ impl ChartState {
         // Fortschreiben statt neu aufbauen: `sync_bars` wäre je Tick eine
         // O(n)-Kopie des gesamten Zeitstempelsatzes.
         self.viewport.push_bar(time);
+        self.mark_dirty();
+    }
+
+    // ========== Replay ==========
+
+    /// Beginnt ein Replay bei der Bar, die `from_time` enthält (die letzte Bar mit
+    /// `time <= from_time`): bis dahin sieht der Chart die Daten, der Rest liegt
+    /// beiseite. Läuft schon eines, springt es auf den neuen Punkt; die Ansicht vor dem
+    /// ersten Start bleibt die, zu der `replay_stop` zurückkehrt. Gibt es keine Bar bis
+    /// `from_time`, bleibt alles, wie es war.
+    pub fn replay_start(&mut self, from_time: Seconds) -> Result<(), String> {
+        let source = self.replay.as_ref().map_or(&self.candles, |s| &s.full);
+        let count = source.partition_point(|c| c.time <= from_time);
+        if count == 0 {
+            return Err(format!(
+                "Replay-Start {} liegt vor der ersten Kerze oder es gibt keine",
+                from_time.get()
+            ));
+        }
+        let session = self.replay.take().unwrap_or_else(|| ReplaySession {
+            full: std::mem::take(&mut self.candles),
+            bars: self.viewport.bars(),
+            price: self.viewport.price,
+        });
+        let total = session.full.len() as f64;
+        // Die Ansicht springt an den Replay-Punkt: gleiche Breite, der Leerraum rechts
+        // vom neuesten Bar bleibt, wie er war (nie negativ).
+        let offset = (session.bars.last - (total - 0.5)).max(0.0);
+        self.candles = session.full[..count].to_vec();
+        self.replay = Some(session);
+        self.recompute_precision();
+        self.viewport.sync_bars(&self.candles);
+        self.viewport.set_right_offset(offset);
+        self.replay_changed();
+        Ok(())
+    }
+
+    /// Zeigt `n` Bars mehr. Gibt `true`, wenn sich etwas bewegt hat (am Ende der Serie
+    /// nicht). Ohne laufendes Replay ein Fehler.
+    pub fn replay_step(&mut self, n: usize) -> Result<bool, String> {
+        let session = self.replay.take().ok_or("Kein Replay aktiv")?;
+        let old = self.candles.len();
+        let new = old.saturating_add(n).min(session.full.len());
+        let following = self.following_newest();
+        for candle in &session.full[old..new] {
+            self.note_precision(candle);
+            self.candles.push(candle.clone());
+            self.viewport.push_bar(candle.time);
+        }
+        self.replay = Some(session);
+        Ok(self.replay_moved(old, following))
+    }
+
+    /// Nimmt `n` Bars zurück, höchstens bis auf die erste. Die Serie wird gekürzt; die
+    /// Indikatoren bauen sich daraufhin vom Anfang der Warm-up-Phase neu auf — bewusst
+    /// kein Zurückrechnen, damit zurück und wieder vor dieselben Werte ergeben wie vor.
+    /// Gibt `true`, wenn sich etwas bewegt hat.
+    pub fn replay_back(&mut self, n: usize) -> Result<bool, String> {
+        if self.replay.is_none() {
+            return Err("Kein Replay aktiv".into());
+        }
+        let old = self.candles.len();
+        let new = old.saturating_sub(n).max(1);
+        let following = self.following_newest();
+        self.candles.truncate(new);
+        self.recompute_precision();
+        self.viewport.sync_bars(&self.candles);
+        Ok(self.replay_moved(old, following))
+    }
+
+    /// Beendet das Replay: die ganze Serie und die Ansicht vor dem Start kommen zurück.
+    /// Ohne laufendes Replay ohne Wirkung.
+    pub fn replay_stop(&mut self) {
+        let Some(session) = self.replay.take() else {
+            return;
+        };
+        self.candles = session.full;
+        self.recompute_precision();
+        self.viewport.sync_bars(&self.candles);
+        self.viewport
+            .set_bars(session.bars.first, session.bars.last);
+        self.viewport.price = session.price;
+        self.replay_changed();
+    }
+
+    /// Zustand des Replays.
+    pub fn replay_info(&self) -> ReplayInfo {
+        match &self.replay {
+            Some(session) => ReplayInfo {
+                active: true,
+                index: self.candles.len().saturating_sub(1),
+                time: self.candles.last().map(|c| c.time.get()),
+                total: session.full.len(),
+            },
+            None => ReplayInfo {
+                active: false,
+                index: 0,
+                time: None,
+                total: self.candles.len(),
+            },
+        }
+    }
+
+    /// Zähler, der bei jeder Änderung des Replay-Zustands weiterläuft.
+    pub fn replay_revision(&self) -> u32 {
+        self.replay_revision
+    }
+
+    /// Liegt der neueste Bar im Bild (oder rechts davon im Leerraum)? Dann folgt die
+    /// Ansicht ihm, wie bei Live-Daten.
+    fn following_newest(&self) -> bool {
+        self.viewport.bars().last >= self.viewport.bar_count() as f64 - 1.0
+    }
+
+    /// Schluss eines Schritts: die Ansicht folgt dem neuesten Bar um dieselbe
+    /// Verschiebung wie bei Live-Daten, sonst bleibt sie stehen.
+    fn replay_moved(&mut self, old_count: usize, following: bool) -> bool {
+        let new_count = self.candles.len();
+        if new_count == old_count {
+            return false;
+        }
+        let bars = self.viewport.bars();
+        if following {
+            let shift = new_count as f64 - old_count as f64;
+            self.viewport
+                .set_bars(bars.first + shift, bars.last + shift);
+        } else {
+            self.viewport.set_bars(bars.first, bars.last);
+        }
+        self.replay_changed();
+        true
+    }
+
+    fn replay_changed(&mut self) {
+        self.replay_revision = self.replay_revision.wrapping_add(1);
         self.mark_dirty();
     }
 
