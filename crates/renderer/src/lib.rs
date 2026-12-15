@@ -12,6 +12,7 @@ pub mod core;
 pub mod panels;
 pub mod primitives;
 pub mod rendering;
+pub mod snapshot;
 pub mod state;
 pub mod tools;
 pub mod utils;
@@ -30,7 +31,9 @@ pub use panels::{
 
 pub use primitives::{Color, LineStyle, PlotConfig};
 
-pub use rendering::{BatchRenderer, DrawStyle, RenderCommand, Renderer, TextAlign, TextBaseline};
+pub use rendering::{
+    BatchRenderer, DrawStyle, RenderCommand, Renderer, SvgRenderer, TextAlign, TextBaseline,
+};
 
 pub mod prelude {
     pub use crate::core::*;

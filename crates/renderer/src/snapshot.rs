@@ -1,0 +1,364 @@
+//! Bilder ohne Browser: aus einer Beschreibung wird ein SVG-Dokument.
+//!
+//! Ein Server oder Cloudflare-Worker hat Kerzen, Indikator-Namen mit Parametern,
+//! Farben, Zeichnungen, Marker und Preislinien — aber keinen Canvas. Hier wird aus
+//! einer [`SnapshotSpec`] derselbe Zustand aufgebaut, den die Browser-Fassade
+//! aufbaut, und derselbe Renderdurchlauf ([`render_chart`]) auf einen
+//! [`SvgRenderer`] gelegt. Das Bild entspricht damit dem, was der Chart im Browser
+//! zeigt (Textmaße ausgenommen, siehe [`crate::rendering::svg`]).
+//!
+//! ```
+//! use kestrel_loom::snapshot::render_svg_json;
+//!
+//! let spec = r#"{
+//!   "timeframe": "1h",
+//!   "candles": [
+//!     {"time": 0,    "o": 10, "h": 12, "l": 9,  "c": 11, "v": 1},
+//!     {"time": 3600, "o": 11, "h": 13, "l": 10, "c": 12, "v": 1}
+//!   ]
+//! }"#;
+//! let svg = render_svg_json(spec, 640, 360).unwrap();
+//! assert!(svg.starts_with("<svg"));
+//! ```
+
+use std::collections::HashMap;
+
+use serde::Deserialize;
+
+use crate::core::{
+    next_pane_id, normalize_pane_heights, render_chart, update_indicator_panes, Candle, ChartState,
+    IndicatorPane, Marker, Palette, PriceLine, RenderExtras, Seconds, TimeRange, Timeframe,
+    DEFAULT_PANE_FRACTION,
+};
+use crate::primitives::CandleStyle;
+use crate::rendering::SvgRenderer;
+use crate::tools::{
+    Ellipse, FibonacciRetracement, HorizontalLine, Rectangle, TextLabel, ToolNode, TrendLine,
+    VerticalLine,
+};
+
+/// Beschreibung eines Chart-Bildes. Als JSON lesbar (`camelCase`); unbekannte Felder
+/// sind Fehler, damit ein Tippfehler kein stillschweigend leeres Feld ergibt.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SnapshotSpec {
+    /// Kerzen, älteste zuerst; `time` in Sekunden.
+    pub candles: Vec<Candle>,
+    /// Zeitrahmen der Kerzen (`1m` … `1M`). Standard `1h`.
+    #[serde(default)]
+    pub timeframe: Option<String>,
+    /// `dark` (Standard) oder `light`.
+    #[serde(default)]
+    pub theme: Option<String>,
+    /// Eigene Farben wie bei `setPalette`: `bg`, `grid`, `text`, `up`, `down`, `line`,
+    /// `crosshair`, `unchanged`; Hex-Werte.
+    #[serde(default)]
+    pub palette: HashMap<String, String>,
+    /// `candlestick` (Standard), `ohlc`, `hollow`, `line`, `area`, `heikinashi`,
+    /// `renko[:Größe]`.
+    #[serde(default)]
+    pub candle_style: Option<String>,
+    #[serde(default)]
+    pub show_volume: Option<bool>,
+    #[serde(default)]
+    pub show_grid: Option<bool>,
+    #[serde(default)]
+    pub show_last_price: Option<bool>,
+    /// Zeitleiste am unteren Rand; im Bild standardmäßig aus.
+    #[serde(default)]
+    pub show_scrollbar: Option<bool>,
+    #[serde(default)]
+    pub log_scale: Option<bool>,
+    /// Versatz der Zeitachse gegenüber UTC in Minuten.
+    #[serde(default)]
+    pub timezone_offset_minutes: Option<i32>,
+    /// Indikatoren in der Reihenfolge, in der sie gezeichnet werden.
+    #[serde(default)]
+    pub indicators: Vec<IndicatorSpec>,
+    #[serde(default)]
+    pub markers: Vec<Marker>,
+    #[serde(default)]
+    pub price_lines: Vec<PriceLine>,
+    /// Zeichnungen; Zeit in Sekunden.
+    #[serde(default)]
+    pub tools: Vec<ToolSpec>,
+    /// Sichtbarer Ausschnitt; ohne Angabe passt der Chart alle Kerzen ein.
+    #[serde(default)]
+    pub visible: Option<VisibleSpec>,
+}
+
+/// Ein Indikator mit Parametern, wie bei `addIndicatorInstance`.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct IndicatorSpec {
+    /// Name aus dem Indikator-Katalog (`rsi`, `bollinger`, `macd`, …).
+    pub name: String,
+    /// Parameter, etwa `{"period": 14}`; fehlende nehmen den Standard.
+    #[serde(default)]
+    pub params: HashMap<String, f64>,
+    /// Eigene Kennung; sonst `pane-{name}`, bei Wiederholung `pane-{name}-2` …
+    #[serde(default)]
+    pub id: Option<String>,
+    /// Höhenanteil eines eigenen Panes (0–1); Standard 0,28.
+    #[serde(default)]
+    pub height: Option<f64>,
+}
+
+/// Sichtbarer Ausschnitt: ein Zeitfenster oder die letzten `lastBars` Bars.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct VisibleSpec {
+    #[serde(default)]
+    pub from: Option<i64>,
+    #[serde(default)]
+    pub to: Option<i64>,
+    #[serde(default)]
+    pub last_bars: Option<usize>,
+}
+
+/// Eine Zeichnung. `type`: `trend`, `hline`, `vline`, `rect`, `fib`, `ellipse`, `text`.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]
+pub enum ToolSpec {
+    Trend {
+        #[serde(default)]
+        id: Option<String>,
+        t1: i64,
+        p1: f64,
+        t2: i64,
+        p2: f64,
+    },
+    Hline {
+        #[serde(default)]
+        id: Option<String>,
+        price: f64,
+    },
+    Vline {
+        #[serde(default)]
+        id: Option<String>,
+        time: i64,
+    },
+    Rect {
+        #[serde(default)]
+        id: Option<String>,
+        t1: i64,
+        p1: f64,
+        t2: i64,
+        p2: f64,
+    },
+    Fib {
+        #[serde(default)]
+        id: Option<String>,
+        t1: i64,
+        p1: f64,
+        t2: i64,
+        p2: f64,
+    },
+    Ellipse {
+        #[serde(default)]
+        id: Option<String>,
+        t1: i64,
+        p1: f64,
+        t2: i64,
+        p2: f64,
+    },
+    Text {
+        #[serde(default)]
+        id: Option<String>,
+        time: i64,
+        price: f64,
+        text: String,
+    },
+}
+
+fn node(time: i64, price: f64) -> ToolNode {
+    ToolNode {
+        time: Seconds::new(time),
+        price,
+    }
+}
+
+/// Der aufgebaute Zustand samt Indikatoren — alles, was `render_chart` braucht.
+pub struct SnapshotScene {
+    pub state: ChartState,
+    pub indicator_panes: Vec<IndicatorPane>,
+}
+
+impl SnapshotScene {
+    /// Baut den Zustand aus der Beschreibung auf, in der Reihenfolge, in der auch die
+    /// Browser-Fassade ihn aufbaut: Kerzen, Optionen, Indikatoren, Ausschnitt,
+    /// Zeichnungen, Marker, Preislinien.
+    pub fn build(spec: &SnapshotSpec, width: u32, height: u32) -> Result<Self, String> {
+        if width == 0 || height == 0 {
+            return Err("Bildgröße muss größer als 0 sein".to_string());
+        }
+        let timeframe = match spec.timeframe.as_deref() {
+            None => Timeframe::H1,
+            Some(name) => {
+                Timeframe::from_str(name).ok_or_else(|| format!("Ungültiger Zeitrahmen: {name}"))?
+            }
+        };
+
+        let mut state = ChartState::new(width, height, timeframe);
+        state.options.show_scrollbar = spec.show_scrollbar.unwrap_or(false);
+        match spec.theme.as_deref() {
+            None | Some("dark") => state.options.apply_theme(true),
+            Some("light") => state.options.apply_theme(false),
+            Some(other) => return Err(format!("Ungültiges Theme: {other} (dark oder light)")),
+        }
+        if !spec.palette.is_empty() {
+            let palette = Palette::from_map(&spec.palette)?;
+            state.options.apply_palette(&palette);
+        }
+        if let Some(name) = &spec.candle_style {
+            state.options.candle_style =
+                CandleStyle::parse(name).ok_or_else(|| format!("Ungültiger Kerzenstil: {name}"))?;
+        }
+        if let Some(v) = spec.show_volume {
+            state.options.show_volume = v;
+        }
+        if let Some(v) = spec.show_grid {
+            state.options.show_grid = v;
+        }
+        if let Some(v) = spec.show_last_price {
+            state.options.show_last_price = v;
+        }
+        if let Some(v) = spec.log_scale {
+            state.viewport.log_scale = v;
+        }
+        if let Some(v) = spec.timezone_offset_minutes {
+            state.viewport.timezone_offset_minutes = v;
+        }
+
+        state.set_candles(spec.candles.clone());
+
+        let mut indicator_panes: Vec<IndicatorPane> = Vec::new();
+        for indicator in &spec.indicators {
+            let id = match &indicator.id {
+                Some(id) if !id.trim().is_empty() => id.trim().to_string(),
+                _ => next_pane_id(&indicator_panes, &indicator.name),
+            };
+            let fraction = indicator.height.unwrap_or(DEFAULT_PANE_FRACTION);
+            let pane = IndicatorPane::new(id, &indicator.name, indicator.params.clone(), fraction)?;
+            indicator_panes.push(pane);
+        }
+        normalize_pane_heights(&mut indicator_panes);
+        update_indicator_panes(&mut indicator_panes, state.candles());
+
+        if let Some(visible) = &spec.visible {
+            apply_visible(&mut state, visible);
+        }
+
+        for (i, tool) in spec.tools.iter().enumerate() {
+            add_tool(&mut state, tool, i);
+        }
+        state.set_markers(spec.markers.clone());
+        state.set_price_lines(spec.price_lines.clone())?;
+
+        Ok(Self {
+            state,
+            indicator_panes,
+        })
+    }
+
+    /// Zeichnet die Szene als SVG.
+    pub fn to_svg(&mut self) -> String {
+        let extras = RenderExtras {
+            indicator_panes: &self.indicator_panes,
+            ..RenderExtras::default()
+        };
+        render_state_svg(&mut self.state, &extras)
+    }
+}
+
+fn apply_visible(state: &mut ChartState, visible: &VisibleSpec) {
+    let candles = state.candles();
+    let (Some(first), Some(last)) = (candles.first(), candles.last()) else {
+        return;
+    };
+    if let Some(n) = visible.last_bars {
+        let count = candles.len() as f64;
+        state.set_bars((count - n.max(1) as f64).max(0.0), count - 1.0);
+    } else if visible.from.is_some() || visible.to.is_some() {
+        let range = TimeRange {
+            start: visible.from.map_or(first.time, Seconds::new),
+            end: visible.to.map_or(last.time, Seconds::new),
+        };
+        state.viewport.set_time_range(range);
+        state.mark_dirty();
+    }
+}
+
+fn add_tool(state: &mut ChartState, tool: &ToolSpec, index: usize) {
+    let id_of = |id: &Option<String>| {
+        id.clone()
+            .unwrap_or_else(|| format!("snapshot-tool-{}", index + 1))
+    };
+    let boxed: Box<dyn crate::tools::ChartTool> = match tool {
+        ToolSpec::Trend { id, t1, p1, t2, p2 } => Box::new(TrendLine::with_nodes(
+            id_of(id),
+            node(*t1, *p1),
+            node(*t2, *p2),
+        )),
+        ToolSpec::Hline { id, price } => Box::new(HorizontalLine::with_price(
+            id_of(id),
+            Seconds::new(0),
+            *price,
+        )),
+        ToolSpec::Vline { id, time } => {
+            Box::new(VerticalLine::with_time(id_of(id), Seconds::new(*time), 0.0))
+        }
+        ToolSpec::Rect { id, t1, p1, t2, p2 } => Box::new(Rectangle::with_corners(
+            id_of(id),
+            node(*t1, *p1),
+            node(*t2, *p2),
+        )),
+        ToolSpec::Fib { id, t1, p1, t2, p2 } => Box::new(FibonacciRetracement::with_points(
+            id_of(id),
+            node(*t1, *p1),
+            node(*t2, *p2),
+        )),
+        ToolSpec::Ellipse { id, t1, p1, t2, p2 } => Box::new(Ellipse::with_corners(
+            id_of(id),
+            node(*t1, *p1),
+            node(*t2, *p2),
+        )),
+        ToolSpec::Text {
+            id,
+            time,
+            price,
+            text,
+        } => Box::new(TextLabel::new(id_of(id), node(*time, *price), text.clone())),
+    };
+    state.tool_manager.add_tool(boxed);
+    state.mark_dirty();
+}
+
+/// Zeichnet einen vorhandenen Zustand als SVG — derselbe Durchlauf wie auf dem
+/// Canvas. Bild und Größe stammen aus dem Viewport des Zustands. Der Zustand wird als
+/// geändert markiert, damit auch ein gerade gezeichneter Chart ein vollständiges Bild
+/// ergibt (`render_chart` überspringt sonst saubere Zustände); danach ist er so
+/// sauber oder schmutzig wie vorher — ein Bild darf dem Canvas keinen Frame stehlen.
+pub fn render_state_svg(state: &mut ChartState, extras: &RenderExtras) -> String {
+    let dims = state.viewport.dimensions;
+    let mut renderer = SvgRenderer::new(dims.width, dims.height);
+    let was_dirty = state.is_dirty();
+    state.mark_dirty();
+    render_chart(state, extras, &mut renderer);
+    if was_dirty {
+        state.mark_dirty();
+    }
+    renderer.finish()
+}
+
+/// Das Bild zu einer Beschreibung, in `width` × `height` Pixeln.
+pub fn render_svg(spec: &SnapshotSpec, width: u32, height: u32) -> Result<String, String> {
+    Ok(SnapshotScene::build(spec, width, height)?.to_svg())
+}
+
+/// Wie [`render_svg`], mit der Beschreibung als JSON.
+pub fn render_svg_json(spec_json: &str, width: u32, height: u32) -> Result<String, String> {
+    let spec: SnapshotSpec =
+        serde_json::from_str(spec_json).map_err(|e| format!("Ungültige Beschreibung: {e}"))?;
+    render_svg(&spec, width, height)
+}

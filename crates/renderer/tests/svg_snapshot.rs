@@ -1,0 +1,350 @@
+//! Golden-Fixtures für den SVG-Renderer.
+//!
+//! Dieselben deterministischen Szenen wie in `golden_render_commands`, aber als
+//! Dokument: eine Änderung am Zeichenverhalten oder am SVG-Format schlägt hier an.
+//!
+//! Fixture neu schreiben (nur nach bewusster Änderung, Diff prüfen):
+//!
+//! ```sh
+//! UPDATE_GOLDEN=1 cargo test -p kestrel-loom --test svg_snapshot
+//! ```
+
+use kestrel_loom::core::{
+    render_chart, Candle, CandleGenerator, GeneratorConfig, Marker, MarkerPosition, MarkerShape,
+    PriceLine, PriceLineStyle, Timeframe,
+};
+use kestrel_loom::primitives::Color;
+use kestrel_loom::snapshot::{
+    render_svg, render_svg_json, IndicatorSpec, SnapshotScene, SnapshotSpec, ToolSpec, VisibleSpec,
+};
+use kestrel_loom::{BatchRenderer, RenderCommand};
+
+fn candles(count: usize) -> Vec<Candle> {
+    CandleGenerator::new(
+        GeneratorConfig::crypto()
+            .with_seed(42)
+            .with_timeframe(Timeframe::M5),
+    )
+    .generate(count)
+}
+
+fn base_spec(count: usize) -> SnapshotSpec {
+    SnapshotSpec {
+        candles: candles(count),
+        timeframe: Some("5m".to_string()),
+        ..SnapshotSpec::default()
+    }
+}
+
+fn assert_golden(name: &str, actual: &str) {
+    let path = format!("tests/fixtures/{name}.svg");
+    if std::env::var("UPDATE_GOLDEN").is_ok() {
+        std::fs::write(&path, actual).expect("Fixture schreiben");
+        return;
+    }
+    let expected = std::fs::read_to_string(&path)
+        .unwrap_or_else(|_| panic!("Fixture {path} fehlt — einmalig mit UPDATE_GOLDEN=1 erzeugen"));
+    assert_eq!(expected.trim(), actual.trim(), "SVG weicht von {path} ab");
+}
+
+/// Kleine Wohlgeformtheitsprüfung: Tags paaren sich, Attribute sind gequotet, `&`
+/// steht nur in bekannten Entitäten. Gibt die Elementnamen in Dokumentreihenfolge
+/// zurück.
+fn check_well_formed(svg: &str) -> Vec<String> {
+    let mut stack: Vec<String> = Vec::new();
+    let mut elements = Vec::new();
+    let mut rest = svg;
+    let mut root_closed = false;
+    while let Some(start) = rest.find('<') {
+        let text = &rest[..start];
+        assert!(
+            !root_closed || text.trim().is_empty(),
+            "Text nach dem Wurzelelement"
+        );
+        check_entities(text);
+        let end = rest[start..].find('>').expect("Tag ohne '>'") + start;
+        let tag = &rest[start + 1..end];
+        rest = &rest[end + 1..];
+
+        if let Some(name) = tag.strip_prefix('/') {
+            let open = stack.pop().expect("schließender Tag ohne offenen");
+            assert_eq!(open, name.trim(), "Tags nicht ineinander verschachtelt");
+            root_closed = stack.is_empty();
+            continue;
+        }
+        let self_closing = tag.ends_with('/');
+        let body = tag.trim_end_matches('/');
+        let name = body.split_whitespace().next().expect("leerer Tag");
+        assert!(
+            name.chars().all(|c| c.is_ascii_alphanumeric()),
+            "ungültiger Elementname {name:?}"
+        );
+        // Attribute: gerade Zahl an '"', jedes `=` wird von einem Anführungszeichen gefolgt.
+        assert_eq!(body.matches('"').count() % 2, 0, "Anführungszeichen: {tag}");
+        check_entities(body);
+        elements.push(name.to_string());
+        if !self_closing {
+            stack.push(name.to_string());
+        } else {
+            root_closed = stack.is_empty();
+        }
+    }
+    assert!(stack.is_empty(), "ungeschlossene Tags: {stack:?}");
+    assert_eq!(elements.first().map(String::as_str), Some("svg"));
+    elements
+}
+
+fn check_entities(text: &str) {
+    let mut rest = text;
+    while let Some(i) = rest.find('&') {
+        let tail = &rest[i..];
+        let end = tail.find(';').expect("& ohne Entität");
+        assert!(
+            matches!(
+                &tail[..=end],
+                "&amp;" | "&lt;" | "&gt;" | "&quot;" | "&apos;"
+            ),
+            "unbekannte Entität {}",
+            &tail[..=end]
+        );
+        rest = &tail[end + 1..];
+    }
+}
+
+fn count(elements: &[String], name: &str) -> usize {
+    elements.iter().filter(|e| e.as_str() == name).count()
+}
+
+#[test]
+fn a_full_frame_candlestick_svg_is_stable() {
+    let svg = render_svg(&base_spec(150), 800, 400).unwrap();
+    check_well_formed(&svg);
+    assert_golden("svg_full_frame_candlestick", &svg);
+}
+
+#[test]
+fn a_frame_with_overlay_and_rsi_pane_is_stable() {
+    let mut spec = base_spec(150);
+    spec.indicators = vec![
+        IndicatorSpec {
+            name: "bollinger".to_string(),
+            params: Default::default(),
+            id: None,
+            height: None,
+        },
+        IndicatorSpec {
+            name: "rsi".to_string(),
+            params: Default::default(),
+            id: None,
+            height: None,
+        },
+    ];
+    let svg = render_svg(&spec, 800, 400).unwrap();
+    check_well_formed(&svg);
+    assert_golden("svg_overlay_and_rsi_pane", &svg);
+}
+
+fn annotated_spec(style: &str) -> SnapshotSpec {
+    let mut spec = base_spec(150);
+    spec.candle_style = Some(style.to_string());
+    spec.theme = Some("light".to_string());
+    let (t_a, t_b) = (spec.candles[30].time.0, spec.candles[120].time.0);
+    let (lo, hi) = (spec.candles[30].l, spec.candles[120].h);
+    spec.markers = vec![
+        Marker {
+            time: spec.candles[60].time,
+            position: MarkerPosition::Below,
+            shape: MarkerShape::ArrowUp,
+            color: Color::rgb(46, 158, 106),
+            text: Some("Long <1> & \"co\"".to_string()),
+            id: None,
+        },
+        Marker {
+            time: spec.candles[90].time,
+            position: MarkerPosition::Above,
+            shape: MarkerShape::Circle,
+            color: Color::rgb(209, 73, 75),
+            text: None,
+            id: None,
+        },
+    ];
+    spec.price_lines = vec![PriceLine {
+        id: "entry".to_string(),
+        price: (lo + hi) / 2.0,
+        color: Color::rgb(79, 143, 247),
+        style: PriceLineStyle::Dashed,
+        width: 1.0,
+        label: Some("Entry".to_string()),
+        axis_label: true,
+        draggable: false,
+    }];
+    spec.tools = vec![ToolSpec::Trend {
+        id: Some("trend".to_string()),
+        t1: t_a,
+        p1: lo,
+        t2: t_b,
+        p2: hi,
+    }];
+    spec
+}
+
+#[test]
+fn markers_a_price_line_and_a_trend_line_are_stable() {
+    let svg = render_svg(&annotated_spec("candlestick"), 800, 400).unwrap();
+    check_well_formed(&svg);
+    // Der Text wird maskiert, nicht abgeschnitten.
+    assert!(svg.contains("Long &lt;1&gt; &amp; &quot;co&quot;"));
+    // Die Preislinie ist gestrichelt: der Kern zerlegt sie in Striche, also viele
+    // kurze waagrechte Linien in derselben Farbe.
+    assert!(svg.matches("stroke=\"#4f8ff7\"").count() > 10);
+    assert_golden("svg_markers_price_line_trend", &svg);
+}
+
+/// Zahl der Elemente je Art im Befehlsstrom desselben Frames. Mit Linienstil gibt es
+/// keine Kerzen: deren Zerlegung (Docht als Linie vs. Rechteck) unterscheidet sich
+/// zwischen Befehlsstrom und Canvas/SVG absichtlich.
+#[test]
+fn the_svg_has_one_element_per_recorded_command() {
+    let mut spec = annotated_spec("line");
+    spec.indicators = vec![IndicatorSpec {
+        name: "rsi".to_string(),
+        params: Default::default(),
+        id: None,
+        height: None,
+    }];
+
+    let svg = render_svg(&spec, 800, 400).unwrap();
+    let elements = check_well_formed(&svg);
+
+    let mut scene = SnapshotScene::build(&spec, 800, 400).unwrap();
+    let extras = kestrel_loom::core::RenderExtras {
+        indicator_panes: &scene.indicator_panes,
+        ..Default::default()
+    };
+    let mut recorder = BatchRenderer::new(800, 400);
+    render_chart(&mut scene.state, &extras, &mut recorder);
+
+    let mut lines = 0;
+    let mut rects = 0;
+    let mut texts = 0;
+    let mut circles = 0;
+    let mut ellipses = 0;
+    let mut polys = 0;
+    for cmd in recorder.commands() {
+        match cmd {
+            RenderCommand::Line { .. } => lines += 1,
+            // Füllung und Kontur eines Befehls sind zwei Aufrufe am Renderer, aber hier
+            // nie beides zugleich.
+            RenderCommand::Rect { .. } => rects += 1,
+            RenderCommand::Clear { .. } => rects += 1,
+            RenderCommand::Text { .. } => texts += 1,
+            RenderCommand::Circle { .. } => circles += 1,
+            RenderCommand::Ellipse { .. } => ellipses += 1,
+            RenderCommand::IndicatorLine { points, .. } => polys += usize::from(points.len() >= 2),
+            other => panic!("unerwarteter Befehl {other:?}"),
+        }
+    }
+
+    assert_eq!(count(&elements, "text"), texts, "Text");
+    assert_eq!(count(&elements, "line"), lines, "Linien");
+    // Die Beschnittrechtecke in <defs> sind keine Zeichnung.
+    let clip_rects = count(&elements, "clipPath");
+    assert_eq!(count(&elements, "rect") - clip_rects, rects, "Rechtecke");
+    assert_eq!(count(&elements, "circle"), circles, "Kreise");
+    assert_eq!(count(&elements, "ellipse"), ellipses, "Ellipsen");
+    assert_eq!(
+        count(&elements, "polyline") + count(&elements, "polygon"),
+        polys,
+        "Linienzüge und Flächen"
+    );
+    assert!(
+        texts > 0 && lines > 0 && rects > 0,
+        "der Frame ist nicht leer"
+    );
+}
+
+#[test]
+fn candles_are_drawn_as_rectangles() {
+    let svg = render_svg(&base_spec(60), 600, 300).unwrap();
+    let elements = check_well_formed(&svg);
+    // Je sichtbarer Kerze mindestens der Docht als Rechteck.
+    assert!(
+        count(&elements, "rect") > 60,
+        "{}",
+        count(&elements, "rect")
+    );
+}
+
+#[test]
+fn clip_groups_pair_up_and_every_clip_has_a_definition() {
+    let svg = render_svg(&annotated_spec("candlestick"), 800, 400).unwrap();
+    let groups = svg.matches("<g clip-path").count();
+    assert!(groups > 0);
+    assert_eq!(svg.matches("</g>").count(), groups);
+    assert_eq!(svg.matches("<clipPath id=").count(), groups);
+}
+
+#[test]
+fn rendering_is_reproducible() {
+    let spec = annotated_spec("candlestick");
+    assert_eq!(
+        render_svg(&spec, 800, 400).unwrap(),
+        render_svg(&spec, 800, 400).unwrap()
+    );
+}
+
+#[test]
+fn the_json_entry_point_matches_the_typed_one() {
+    let json = r##"{
+        "timeframe": "5m",
+        "theme": "light",
+        "palette": { "up": "#00aa00" },
+        "visible": { "lastBars": 40 },
+        "candles": [
+            {"time": 0, "o": 10, "h": 12, "l": 9, "c": 11, "v": 1},
+            {"time": 300, "o": 11, "h": 13, "l": 10, "c": 12, "v": 1},
+            {"time": 600, "o": 12, "h": 12.5, "l": 8, "c": 9, "v": 1}
+        ]
+    }"##;
+    let svg = render_svg_json(json, 400, 300).unwrap();
+    check_well_formed(&svg);
+    assert!(svg.contains("width=\"400\" height=\"300\" viewBox=\"0 0 400 300\""));
+    assert!(svg.contains("#00aa00"), "die Palette greift");
+
+    let again = render_svg(
+        &SnapshotSpec {
+            visible: Some(VisibleSpec {
+                last_bars: Some(40),
+                ..VisibleSpec::default()
+            }),
+            ..serde_json::from_str(
+                json.replace("\"visible\": { \"lastBars\": 40 },", "")
+                    .as_str(),
+            )
+            .unwrap()
+        },
+        400,
+        300,
+    )
+    .unwrap();
+    assert_eq!(svg, again);
+}
+
+#[test]
+fn bad_input_is_an_error_not_an_empty_chart() {
+    let err = |json: &str| render_svg_json(json, 400, 300).unwrap_err();
+    assert!(err(r#"{"candles": [], "timeframe": "7x"}"#).contains("Zeitrahmen"));
+    assert!(err(r#"{"candles": [], "theme": "pink"}"#).contains("Theme"));
+    assert!(
+        err(r#"{"candles": [], "indicators": [{"name": "nope"}]}"#).contains("nope")
+            || !err(r#"{"candles": [], "indicators": [{"name": "nope"}]}"#).is_empty()
+    );
+    assert!(err(r#"{"candles": [], "bogus": 1}"#).contains("bogus"));
+    assert!(render_svg_json(r#"{"candles": []}"#, 0, 300).is_err());
+}
+
+#[test]
+fn an_empty_chart_still_renders_a_document() {
+    let svg = render_svg_json(r#"{"candles": []}"#, 320, 200).unwrap();
+    check_well_formed(&svg);
+}

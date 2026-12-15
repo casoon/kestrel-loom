@@ -25,6 +25,28 @@ pub enum CandleStyle {
     HeikinAshi,
 }
 
+impl CandleStyle {
+    /// Liest den Namen aus der Außenwelt: `candlestick`, `ohlc`, `hollow`, `line`,
+    /// `area`, `footprint`, `heikinashi` oder `renko[:Ziegelgröße]`.
+    pub fn parse(name: &str) -> Option<Self> {
+        Some(match name {
+            "candlestick" => CandleStyle::Candlestick,
+            "ohlc" => CandleStyle::OHLC,
+            "hollow" => CandleStyle::Hollow,
+            "line" => CandleStyle::Line,
+            "area" => CandleStyle::Area,
+            "footprint" => CandleStyle::Footprint,
+            "heikinashi" | "heikin_ashi" => CandleStyle::HeikinAshi,
+            s if s.starts_with("renko") => CandleStyle::Renko {
+                brick_size: s
+                    .strip_prefix("renko:")
+                    .map_or(10.0, |rest| rest.parse::<f64>().unwrap_or(10.0)),
+            },
+            _ => return None,
+        })
+    }
+}
+
 /// Line style enumeration
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub enum LineStyle {

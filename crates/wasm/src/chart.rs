@@ -522,29 +522,11 @@ impl WasmChart {
     /// Set candle rendering style
     #[wasm_bindgen(js_name = setCandleStyle)]
     pub fn set_candle_style(&mut self, style: &str) -> Result<(), JsValue> {
-        let candle_style = match style {
-            "candlestick" => kestrel_loom::primitives::CandleStyle::Candlestick,
-            "ohlc" => kestrel_loom::primitives::CandleStyle::OHLC,
-            "hollow" => kestrel_loom::primitives::CandleStyle::Hollow,
-            "line" => kestrel_loom::primitives::CandleStyle::Line,
-            "area" => kestrel_loom::primitives::CandleStyle::Area,
-            "footprint" => kestrel_loom::primitives::CandleStyle::Footprint,
-            "heikinashi" | "heikin_ashi" => kestrel_loom::primitives::CandleStyle::HeikinAshi,
-            s if s.starts_with("renko") => {
-                // Accept "renko" (default brick) or "renko:5.0"
-                let brick_size = if let Some(rest) = s.strip_prefix("renko:") {
-                    rest.parse::<f64>().unwrap_or(10.0)
-                } else {
-                    10.0
-                };
-                kestrel_loom::primitives::CandleStyle::Renko { brick_size }
-            }
-            _ => {
-                return Err(JsValue::from_str(
-                    "Invalid candle style. Use: candlestick, ohlc, hollow, line, area, heikinashi, footprint, or renko[:brick_size]",
-                ))
-            }
-        };
+        let candle_style = kestrel_loom::primitives::CandleStyle::parse(style).ok_or_else(|| {
+            JsValue::from_str(
+                "Invalid candle style. Use: candlestick, ohlc, hollow, line, area, heikinashi, footprint, or renko[:brick_size]",
+            )
+        })?;
 
         self.state.options.candle_style = candle_style;
         self.footprint_enabled = candle_style == kestrel_loom::primitives::CandleStyle::Footprint;
@@ -598,29 +580,7 @@ impl WasmChart {
     /// Switch between dark and light theme
     #[wasm_bindgen(js_name = setTheme)]
     pub fn set_theme(&mut self, dark: bool) {
-        use kestrel_loom::primitives::Color;
-        let opts = &mut self.state.options;
-        // Ruhige Palette: neutrale Fläche, kontrastarmes Gitter, Auf/Ab in zwei
-        // Farben, die auch in Graustufen und bei Farbsehschwäche auseinanderliegen.
-        if dark {
-            opts.background_color = Color::rgba(14, 19, 28, 1.0);
-            opts.grid_color = Color::rgba(42, 51, 66, 1.0);
-            opts.text_color = Color::rgba(232, 237, 246, 1.0);
-            opts.crosshair_color = Color::rgba(169, 180, 199, 0.7);
-            opts.bullish_color = Color::rgba(153, 246, 228, 1.0);
-            opts.bearish_color = Color::rgba(229, 72, 77, 1.0);
-            opts.unchanged_color = Color::rgba(169, 180, 199, 1.0);
-        } else {
-            opts.background_color = Color::rgba(255, 255, 255, 1.0);
-            opts.grid_color = Color::rgba(217, 222, 232, 1.0);
-            opts.text_color = Color::rgba(23, 32, 51, 1.0);
-            opts.crosshair_color = Color::rgba(102, 112, 133, 0.7);
-            opts.bullish_color = Color::rgba(10, 79, 73, 1.0);
-            opts.bearish_color = Color::rgba(208, 58, 15, 1.0);
-            opts.unchanged_color = Color::rgba(102, 112, 133, 1.0);
-        }
-        // Ein Themenwechsel verwirft die Linienfarbe einer früheren Palette.
-        opts.line_color = None;
+        self.state.options.apply_theme(dark);
         self.state.mark_dirty();
     }
 
@@ -788,6 +748,23 @@ impl WasmChart {
 
         render_chart(&mut self.state, &extras, renderer);
         Ok(())
+    }
+
+    /// Der aktuelle Chart als SVG-Dokument — dieselbe Zeichnung wie auf dem Canvas,
+    /// ohne dass einer angehängt sein muss. Größe und Ausschnitt stammen aus dem Chart.
+    #[wasm_bindgen(js_name = snapshotSvg)]
+    pub fn snapshot_svg(&mut self) -> String {
+        update_indicator_panes(&mut self.indicator_panes, self.state.candles());
+
+        let extras = RenderExtras {
+            indicator_panes: &self.indicator_panes,
+            compare_symbols: &self.compare_symbols,
+            footprint_candles: &self.footprint_candles,
+            scene: self.scene.as_ref(),
+            draw_indicator_artifacts: self.draw_indicator_artifacts,
+        };
+
+        kestrel_loom::snapshot::render_state_svg(&mut self.state, &extras)
     }
 
     /// Check if chart needs redraw
@@ -1964,24 +1941,5 @@ fn parse_params(params_json: &str) -> Result<HashMap<String, f64>, JsValue> {
 
 /// Liest ein Palette-Objekt aus JSON; unbekannte Felder und ungültige Farben sind Fehler.
 pub fn parse_palette(json: &str) -> Result<kestrel_loom::core::Palette, String> {
-    use kestrel_loom::primitives::Color;
-    let map: HashMap<String, String> =
-        serde_json::from_str(json).map_err(|e| format!("Palette: {e}"))?;
-    let mut palette = kestrel_loom::core::Palette::default();
-    for (key, value) in map {
-        let color = Color::from_hex(&value).map_err(|e| format!("Palette {key}: {e}"))?;
-        let slot = match key.as_str() {
-            "bg" => &mut palette.bg,
-            "grid" => &mut palette.grid,
-            "text" => &mut palette.text,
-            "up" => &mut palette.up,
-            "down" => &mut palette.down,
-            "line" => &mut palette.line,
-            "crosshair" => &mut palette.crosshair,
-            "unchanged" => &mut palette.unchanged,
-            other => return Err(format!("Palette: unbekanntes Feld {other}")),
-        };
-        *slot = Some(color);
-    }
-    Ok(palette)
+    kestrel_loom::core::Palette::from_json(json)
 }
