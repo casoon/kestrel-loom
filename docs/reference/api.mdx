@@ -198,6 +198,29 @@ line: { id, price, color, style?, width?, label?, axisLabel?, draggable? }`}
 <ApiEntry
   kind="group"
   lang="js"
+  name="replay"
+  signature={`start(fromTime)  step(n = 1)  back(n = 1)  play(barsPerSecond = 1)  pause()  stop()
+state() → { active, playing, index, time, total }`}
+>
+  Replays the data bar by bar with no lookahead. `start` takes Unix seconds and begins at the bar
+  containing that time (the last bar at or before it); it throws when there is no candle that
+  early, and restarts an active replay at the new point. While a replay is active the chart knows
+  only the bars up to the replay point: indicators, markers, auto-scale, the last-price line and
+  the time scrollbar see just the visible past, drawings stay, and the view follows the newest
+  bar like live data (a user who scrolled away keeps their view). `step` and `back` return
+  whether anything moved; `back` keeps at least one bar and rebuilds the indicators from the
+  start. `play` steps with a requestAnimationFrame clock in the wrapper until `pause`, `stop` or
+  the end of the series; the clock exists only while playing, so an idle chart still sleeps.
+  `stop` restores the full series and the view from before the first `start`. `index` is the
+  position of the newest visible bar in the full series, `time` its time and `total` the length
+  of the full series (`time` is `null` without a replay). New data (`data.set`, `append`, `add`,
+  `updateLast`) ends the replay first; `data.all()` returns only the visible bars while it runs.
+  `step`, `back`, `play` throw without an active replay. See [Replay](../../guides/replay/).
+</ApiEntry>
+
+<ApiEntry
+  kind="group"
+  lang="js"
   name="snapshot"
   signature={`chart.snapshot.svg() → string
 snapshot.svg(spec, { width = 800, height = 450, wasm }) → Promise<string>`}
@@ -261,6 +284,18 @@ cb({ id, price, phase })`}
   Calls `cb` while a draggable price line is dragged: `phase` is `'move'` as it moves and `'end'`
   when the mouse is released (or leaves the chart), with the line's new `price`. A click without
   moving calls nothing. `priceLines.get()` returns the same prices.
+</ApiEntry>
+
+<ApiEntry
+  kind="method"
+  lang="js"
+  name="onReplay"
+  signature={`onReplay(cb) → unsubscribe
+cb({ active, playing, index, time, total })`}
+>
+  Calls `cb` with `replay.state()` after every start, step, back and stop, when playing starts or
+  pauses (including the automatic pause at the end of the series), and when new data ends the
+  replay.
 </ApiEntry>
 
 <ApiEntry

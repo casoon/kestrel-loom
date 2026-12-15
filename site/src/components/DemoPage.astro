@@ -40,6 +40,15 @@ const T = {
     redo: ['Redo', 'Redo'],
     clear: ['Clear', 'Remove all drawings'],
     fit: ['Fit', 'Fit all bars and release the price scale'],
+    replayLabel: 'Replay',
+    replay: {
+      start: ['Replay', 'Start at the last bar the pointer touched, or 100 bars back. Indicators then show only the past.'],
+      back: ['\u22121', 'One bar back; indicators are rebuilt from the start'],
+      step: ['+1', 'One bar forward'],
+      play: ['Play', 'Play the replay'],
+      stop: ['Stop', 'End the replay and restore all bars'],
+    },
+    replaySpeed: 'Replay speed in bars per second',
     canvas: 'Candlestick chart of synthetic bars with indicators, drawn by kestrel-loom',
     panel: 'Chart settings',
     presetsH: 'Presets',
@@ -112,6 +121,15 @@ const T = {
     redo: ['Redo', 'Wiederherstellen'],
     clear: ['Leeren', 'Alle Zeichnungen entfernen'],
     fit: ['Anpassen', 'Alle Bars einpassen und die Preisskala freigeben'],
+    replayLabel: 'Replay',
+    replay: {
+      start: ['Replay', 'Bei der zuletzt vom Zeiger berührten Bar beginnen, sonst 100 Bars zurück. Indikatoren zeigen dann nur die Vergangenheit.'],
+      back: ['\u22121', 'Eine Bar zurück; Indikatoren werden von vorn aufgebaut'],
+      step: ['+1', 'Eine Bar vor'],
+      play: ['Abspielen', 'Replay abspielen'],
+      stop: ['Stopp', 'Replay beenden und alle Bars wiederherstellen'],
+    },
+    replaySpeed: 'Replay-Tempo in Bars pro Sekunde',
     canvas: 'Candlestick-Chart mit synthetischen Bars und Indikatoren, gezeichnet von kestrel-loom',
     panel: 'Chart-Einstellungen',
     presetsH: 'Presets',
@@ -162,6 +180,7 @@ const T = {
 }[lang];
 
 const timeframes = ['1m', '5m', '15m', '1h'];
+const speeds = [1, 5, 20];
 const styles = Object.entries(T.styles);
 const tools = Object.entries(T.tools).map(([v, [l, h]]) => [v, l, h]);
 const presets = Object.entries(T.presets).map(([v, [l, h]]) => [v, l, h]);
@@ -232,6 +251,22 @@ const toggles = [
             <button type="button" id="demo-redo" title={T.redo[1]} disabled>{T.redo[0]}</button>
             <button type="button" id="demo-clear-tools" title={T.clear[1]} disabled>{T.clear[0]}</button>
             <button type="button" id="demo-fit" title={T.fit[1]} disabled>{T.fit[0]}</button>
+          </div>
+          <div class="seg" role="group" aria-label={T.replayLabel}>
+            <button type="button" data-replay="start" title={T.replay.start[1]} disabled>{T.replay.start[0]}</button>
+            <button type="button" data-replay="back" title={T.replay.back[1]} disabled>{T.replay.back[0]}</button>
+            <button type="button" data-replay="step" title={T.replay.step[1]} disabled>{T.replay.step[0]}</button>
+            <button type="button" data-replay="play" title={T.replay.play[1]} aria-pressed="false" disabled>{T.replay.play[0]}</button>
+            <button type="button" data-replay="stop" title={T.replay.stop[1]} disabled>{T.replay.stop[0]}</button>
+          </div>
+          <div class="seg" role="group" aria-label={T.replaySpeed}>
+            {
+              speeds.map((value, i) => (
+                <button type="button" data-speed={value} aria-pressed={i === 0 ? 'true' : 'false'} disabled>
+                  {value}&times;
+                </button>
+              ))
+            }
           </div>
         </div>
 

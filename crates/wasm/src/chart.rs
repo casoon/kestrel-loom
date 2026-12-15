@@ -119,6 +119,8 @@ impl WasmChart {
         let incoming: Vec<Candle> = serde_json::from_str(candles_json)
             .map_err(|e| JsValue::from_str(&format!("Failed to parse candles: {}", e)))?;
 
+        // Neue Daten beenden ein Replay; die Basis ist die ganze Serie, nicht der Ausschnitt.
+        self.state.replay_stop();
         let mut buf = CandleBuffer::new();
         buf.snapshot(self.state.candles().to_vec());
         buf.append(&incoming);
@@ -138,6 +140,7 @@ impl WasmChart {
         let candle: Candle = serde_json::from_str(candle_json)
             .map_err(|e| JsValue::from_str(&format!("Failed to parse candle: {}", e)))?;
 
+        self.state.replay_stop();
         let mut buf = CandleBuffer::new();
         buf.snapshot(self.state.candles().to_vec());
         buf.update_running(candle);
@@ -1296,6 +1299,53 @@ impl WasmChart {
         };
         self.state.mark_dirty();
         Ok(())
+    }
+
+    // ========== Replay ==========
+
+    /// Beginnt ein Replay bei der Bar, die `from_time` (Sekunden) enthält: der Chart kennt
+    /// danach nur die Kerzen bis dorthin, die Serie liegt beiseite. Wirft, wenn es bis
+    /// `from_time` keine Kerze gibt. Neue Daten (`setCandles`, `appendCandles`, `addCandle`,
+    /// `updateRunningCandle`) beenden ein Replay.
+    #[wasm_bindgen(js_name = replayStart)]
+    pub fn replay_start(&mut self, from_time: i64) -> Result<(), JsValue> {
+        self.state
+            .replay_start(Seconds::new(from_time))
+            .map_err(|e| JsValue::from_str(&e))
+    }
+
+    /// Zeigt `n` Bars mehr; `true`, wenn sich etwas bewegt hat (am Ende nicht).
+    #[wasm_bindgen(js_name = replayStep)]
+    pub fn replay_step(&mut self, n: u32) -> Result<bool, JsValue> {
+        self.state
+            .replay_step(n as usize)
+            .map_err(|e| JsValue::from_str(&e))
+    }
+
+    /// Nimmt `n` Bars zurück (mindestens eine bleibt); die Indikatoren bauen sich neu auf.
+    #[wasm_bindgen(js_name = replayBack)]
+    pub fn replay_back(&mut self, n: u32) -> Result<bool, JsValue> {
+        self.state
+            .replay_back(n as usize)
+            .map_err(|e| JsValue::from_str(&e))
+    }
+
+    /// Beendet das Replay: ganze Serie und frühere Ansicht kommen zurück.
+    #[wasm_bindgen(js_name = replayStop)]
+    pub fn replay_stop(&mut self) {
+        self.state.replay_stop();
+    }
+
+    /// `{ active, index, time, total }` als JSON.
+    #[wasm_bindgen(js_name = getReplayState)]
+    pub fn get_replay_state(&self) -> String {
+        serde_json::to_string(&self.state.replay_info()).unwrap_or_else(|_| "{}".to_string())
+    }
+
+    /// Zähler der Replay-Änderungen — die Hülle vergleicht ihn für `onReplay`.
+    #[wasm_bindgen(js_name = getReplayRevision)]
+    pub fn get_replay_revision(&self) -> u32 {
+        self.state.replay_revision()
     }
 
     // ========== Marker und Preislinien ==========

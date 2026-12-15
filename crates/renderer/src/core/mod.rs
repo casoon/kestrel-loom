@@ -23,6 +23,7 @@ pub mod overlays;
 mod pane;
 mod pane_resize;
 pub mod renko;
+mod replay;
 mod scale;
 pub mod scene;
 pub mod scrollbar;
@@ -68,6 +69,7 @@ pub use pane_resize::{
     normalize_pane_heights, reset_pane_heights, separator_at, separator_positions, PaneDrag,
     DEFAULT_PANE_FRACTION, MAIN_MIN_SHARE, MAX_PANES_SHARE, PANE_MIN_HEIGHT_PX,
 };
+pub use replay::ReplayInfo;
 pub use scale::{PriceScale, ScaleMode};
 pub use scrollbar::{ScrollbarGeometry, ScrollbarHit, Thumb, SCROLLBAR_HEIGHT};
 pub use time_axis::{axis_ticks, AxisTick, TickUnit};
