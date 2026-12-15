@@ -855,3 +855,45 @@ fn chart_price_at(chart: &WasmChart, y: f64) -> f64 {
     );
     max - (max - min) * y / 400.0
 }
+
+// ========== Schnappschüsse ==========
+
+/// Der Chart der Fassade und die Beschreibung für `renderSvg` bauen denselben Zustand
+/// auf — das Bild muss Zeichen für Zeichen dasselbe sein.
+#[wasm_bindgen_test]
+#[test]
+fn a_snapshot_of_the_chart_equals_rendering_its_description() {
+    let data = candles(120);
+    let markers = r##"[{"time":1600003000,"position":"below","shape":"arrowUp","color":"#2e9e6a","text":"Long"}]"##;
+    let lines =
+        r##"[{"id":"stop","price":99.5,"color":"#d1494b","style":"dashed","label":"Stop"}]"##;
+
+    let mut chart = WasmChart::new(640, 360, "5m").expect("Chart baubar");
+    chart.set_candles(&data).unwrap();
+    chart.set_theme(false);
+    chart.set_show_scrollbar(false);
+    chart.add_indicator_pane("rsi", "{}").unwrap();
+    chart.set_markers(markers).unwrap();
+    chart.set_price_lines(lines).unwrap();
+    let from_chart = chart.snapshot_svg();
+
+    let spec = format!(
+        r#"{{"timeframe":"5m","theme":"light","candles":{data},"indicators":[{{"name":"rsi"}}],"markers":{markers},"priceLines":{lines}}}"#
+    );
+    let from_spec = kestrel_loom_wasm::render_svg(&spec, 640, 360).expect("Beschreibung gültig");
+
+    assert!(from_chart.starts_with("<svg"), "{from_chart}");
+    assert_eq!(from_chart, from_spec);
+}
+
+#[wasm_bindgen_test]
+#[test]
+fn a_snapshot_does_not_swallow_the_next_canvas_frame() {
+    let mut chart = chart_with_data(50);
+    assert!(chart.is_dirty());
+    let _ = chart.snapshot_svg();
+    assert!(
+        chart.is_dirty(),
+        "der Canvas hat den Frame noch nicht gezeichnet"
+    );
+}

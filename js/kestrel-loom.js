@@ -19,7 +19,7 @@
  * nichts, sie ordnet nur.
  */
 
-import init, { WasmChart } from '../pkg/kestrel_loom_wasm.js';
+import init, { WasmChart, renderSvg } from '../pkg/kestrel_loom_wasm.js';
 
 /** Sekunden-Zeitstempel in das BigInt, das die WASM-Grenze erwartet. */
 const t = (time) => BigInt(Math.trunc(Number(time)));
@@ -30,6 +30,35 @@ const parse = (json, fallback) => {
   } catch {
     return fallback;
   }
+};
+
+/** JSON für die WASM-Grenze; Zeitstempel dürfen BigInt sein. */
+const toJson = (value) =>
+  JSON.stringify(value, (_key, v) => (typeof v === 'bigint' ? Number(v) : v));
+
+/**
+ * Bilder ohne Canvas: eine Beschreibung geht hinein, ein SVG-Dokument kommt heraus.
+ * Läuft in Node, Workern und Browsern.
+ */
+export const snapshot = {
+  /**
+   * Rendert eine Chart-Beschreibung als SVG-String.
+   *
+   * @param {object} spec  `{ candles, timeframe?, theme?, palette?, candleStyle?,
+   *   showVolume?, showGrid?, showLastPrice?, showScrollbar?, logScale?,
+   *   timezoneOffsetMinutes?, indicators?, markers?, priceLines?, tools?, visible? }`
+   *   — Felder und Formate siehe `docs/guides/snapshots.md`
+   * @param {object} [opts]
+   * @param {number} [opts.width=800]
+   * @param {number} [opts.height=450]
+   * @param {*} [opts.wasm]  an `init` weitergereicht (URL, Bytes oder `WebAssembly.Module`) —
+   *   nötig dort, wo das Paket seine `.wasm`-Datei nicht selbst per URL laden kann
+   * @returns {Promise<string>}
+   */
+  async svg(spec, { width = 800, height = 450, wasm } = {}) {
+    await init(wasm === undefined ? undefined : { module_or_path: wasm });
+    return renderSvg(toJson(spec), width, height);
+  },
 };
 
 /**
@@ -559,6 +588,11 @@ export async function createChart(canvas, options = {}) {
         chart.addCompareSymbol(symbol, JSON.stringify(candles), color),
       remove: (symbol) => chart.removeCompareSymbol(symbol),
       all: () => parse(chart.getCompareSymbols(), []),
+    },
+
+    snapshot: {
+      /** Der aktuelle Chart als SVG-String — gleiche Größe, gleicher Ausschnitt. */
+      svg: () => chart.snapshotSvg(),
     },
 
     state: {

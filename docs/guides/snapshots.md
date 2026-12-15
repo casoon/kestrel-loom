@@ -1,0 +1,118 @@
+---
+title: Snapshots
+description: Chart images without a browser — an SVG string from a JSON description, on a server, in a Worker or from the live chart, and how to turn it into a PNG.
+order: 5
+---
+
+A snapshot is the chart as a standalone SVG document: the same render pass the canvas runs, executed
+against an SVG renderer instead of a `<canvas>`. It needs no DOM, so it runs in Node, in a Cloudflare
+Worker or in the browser — for link previews, e-mails, reports and tests.
+
+## From a description
+
+```js
+import { snapshot } from './kestrel-loom.js';
+
+const svg = await snapshot.svg(
+  {
+    timeframe: '1h',
+    theme: 'light',
+    candles,                       // [{ time, o, h, l, c, v }], time in Unix seconds
+    indicators: [{ name: 'ema', params: { period: 20 } }, { name: 'rsi' }],
+    markers: [{ time: 1700100000, position: 'below', shape: 'arrowUp', color: '#2e9e6a', text: 'Long' }],
+    priceLines: [{ id: 'stop', price: 98.4, color: '#d1494b', style: 'dashed', label: 'Stop' }],
+    tools: [{ type: 'trend', t1: 1700010000, p1: 97, t2: 1700200000, p2: 104 }],
+    visible: { lastBars: 80 },
+  },
+  { width: 800, height: 450 },
+);
+```
+
+`snapshot.svg` returns a string starting with `<svg`. An invalid description rejects with the
+reason; unknown fields are errors, so a typo never draws an empty chart. In a Worker, pass the
+compiled module: `snapshot.svg(spec, { width, height, wasm })` (see
+[`examples/snapshot-worker`](https://github.com/casoon/kestrel-loom/tree/main/examples/snapshot-worker)).
+
+### Description format
+
+JSON, `camelCase`. Only `candles` is required.
+
+| Field | Meaning |
+| --- | --- |
+| `candles` | `[{ time, o, h, l, c, v }]`, oldest first, `time` in seconds |
+| `timeframe` | `1m` … `1M`, default `1h` |
+| `theme` | `dark` (default) or `light` |
+| `palette` | `{ bg, grid, text, up, down, line, crosshair, unchanged }` as hex, like `view.palette` |
+| `candleStyle` | `candlestick` (default), `ohlc`, `hollow`, `line`, `area`, `heikinashi`, `renko[:size]` |
+| `showVolume`, `showGrid`, `showLastPrice`, `logScale` | switches |
+| `showScrollbar` | the time scrollbar; off in images unless set |
+| `timezoneOffsetMinutes` | offset of the time axis from UTC |
+| `indicators` | `[{ name, params?, id?, height? }]`; `name` and `params` as in `indicators.add`, `height` the pane share (0–1) |
+| `markers` | as `markers.set` |
+| `priceLines` | as `priceLines.set` (`draggable` is accepted and ignored) |
+| `tools` | drawings, see below |
+| `visible` | `{ from?, to? }` in seconds, or `{ lastBars }`; default fits all candles |
+
+Drawings are tagged by `type`; every one takes an optional `id`:
+
+| `type` | Fields |
+| --- | --- |
+| `trend`, `rect`, `fib`, `ellipse` | `t1`, `p1`, `t2`, `p2` |
+| `hline` | `price` |
+| `vline` | `time` |
+| `text` | `time`, `price`, `text` |
+
+The price range follows the visible candles (and overlay bands), as in the live chart.
+
+## From the live chart
+
+```js
+const svg = chart.snapshot.svg();
+```
+
+Same size, range, theme, indicators, drawings, markers and price lines as the canvas shows now,
+including the crosshair and the scrollbar when they are on. Taking a snapshot does not cost the canvas a frame.
+
+## Rust
+
+```rust
+use kestrel_loom::snapshot::render_svg_json;
+
+let svg = render_svg_json(spec_json, 800, 450)?;
+```
+
+`kestrel_loom::snapshot` also has the typed `SnapshotSpec` and `render_svg`, and
+`render_state_svg(&mut ChartState, &RenderExtras)` for a state you built yourself.
+`SvgRenderer` implements the core `Renderer` trait, so `render_chart` can draw into it directly.
+The core has no browser dependency; neither has this.
+
+## What matches the canvas
+
+Coordinates, colors, line widths, dashes, clipping and the pixel alignment of lines and candles
+(at device pixel ratio 1) follow the canvas renderer. Text is the one real difference: SVG has no
+way to measure text, so baselines are computed from the font size and the glyphs come from
+whatever font the viewer has — the font stack is `Inter, ui-sans-serif, system-ui, -apple-system,
+sans-serif`, as on the canvas. Output is deterministic (numbers rounded to two decimals), which
+makes snapshots suitable for golden tests.
+
+## PNG
+
+The core deliberately has no rasteriser. Rasterise the SVG where you need it:
+
+- **Server or CI:** [`resvg`](https://github.com/linebender/resvg) — `resvg chart.svg chart.png` —
+  or the `resvg` crate in your own binary. Load the fonts you want (Inter) into its font database;
+  without them text falls back to a default face.
+- **Worker:** `@resvg/resvg-wasm` with the font bytes passed in.
+- **Browser:** draw the SVG into a canvas.
+
+  ```js
+  const url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));
+  const img = new Image();
+  img.onload = () => {
+    canvas.getContext('2d').drawImage(img, 0, 0);
+    URL.revokeObjectURL(url);
+  };
+  img.src = url;
+  ```
+
+None of these is a dependency of this repository.

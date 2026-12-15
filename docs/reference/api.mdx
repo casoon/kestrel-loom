@@ -188,6 +188,23 @@ line: { id, price, color, style?, width?, label?, axisLabel?, draggable? }`}
 <ApiEntry
   kind="group"
   lang="js"
+  name="snapshot"
+  signature={`chart.snapshot.svg() → string
+snapshot.svg(spec, { width = 800, height = 450, wasm }) → Promise<string>`}
+>
+  Chart images without a canvas. `chart.snapshot.svg()` renders the chart as it is now — size,
+  range, theme, indicators, drawings, markers and price lines — to a standalone SVG string.
+  The module-level `snapshot.svg` builds a chart from a JSON description (`candles`, `timeframe`,
+  `theme`, `palette`, `candleStyle`, `indicators`, `markers`, `priceLines`, `tools`, `visible`, …)
+  and needs no chart instance, so it runs in Node and Workers; `wasm` is passed to the module
+  loader there. It rejects on an invalid description. The façade equivalents are `snapshotSvg()`
+  and the free function `renderSvg(specJson, width, height)`. Format and PNG conversion:
+  [Snapshots](../../guides/snapshots/).
+</ApiEntry>
+
+<ApiEntry
+  kind="group"
+  lang="js"
   name="scene · compare · state"
   signature={`scene.set(scene)  scene.clear()
 compare.add(symbol, candles, color)  compare.remove(symbol)  compare.all()

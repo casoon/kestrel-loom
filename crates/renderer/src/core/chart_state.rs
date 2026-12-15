@@ -86,7 +86,64 @@ pub struct Palette {
     pub unchanged: Option<Color>,
 }
 
+impl Palette {
+    /// Liest ein Palette-Objekt aus JSON (`{"bg": "#0e131c", ...}`); unbekannte Felder
+    /// und ungültige Farben sind Fehler.
+    pub fn from_json(json: &str) -> Result<Self, String> {
+        let map: std::collections::HashMap<String, String> =
+            serde_json::from_str(json).map_err(|e| format!("Palette: {e}"))?;
+        Self::from_map(&map)
+    }
+
+    /// Wie [`Palette::from_json`], aus einer schon gelesenen Zuordnung.
+    pub fn from_map(map: &std::collections::HashMap<String, String>) -> Result<Self, String> {
+        let mut palette = Palette::default();
+        for (key, value) in map {
+            let color = Color::from_hex(value).map_err(|e| format!("Palette {key}: {e}"))?;
+            let slot = match key.as_str() {
+                "bg" => &mut palette.bg,
+                "grid" => &mut palette.grid,
+                "text" => &mut palette.text,
+                "up" => &mut palette.up,
+                "down" => &mut palette.down,
+                "line" => &mut palette.line,
+                "crosshair" => &mut palette.crosshair,
+                "unchanged" => &mut palette.unchanged,
+                other => return Err(format!("Palette: unbekanntes Feld {other}")),
+            };
+            *slot = Some(color);
+        }
+        Ok(palette)
+    }
+}
+
 impl ChartOptions {
+    /// Setzt die Farben des dunklen oder hellen Themes.
+    ///
+    /// Ruhige Palette: neutrale Fläche, kontrastarmes Gitter, Auf/Ab in zwei Farben,
+    /// die auch in Graustufen und bei Farbsehschwäche auseinanderliegen. Ein
+    /// Themenwechsel verwirft die Linienfarbe einer früheren Palette.
+    pub fn apply_theme(&mut self, dark: bool) {
+        if dark {
+            self.background_color = Color::rgba(14, 19, 28, 1.0);
+            self.grid_color = Color::rgba(42, 51, 66, 1.0);
+            self.text_color = Color::rgba(232, 237, 246, 1.0);
+            self.crosshair_color = Color::rgba(169, 180, 199, 0.7);
+            self.bullish_color = Color::rgba(153, 246, 228, 1.0);
+            self.bearish_color = Color::rgba(229, 72, 77, 1.0);
+            self.unchanged_color = Color::rgba(169, 180, 199, 1.0);
+        } else {
+            self.background_color = Color::rgba(255, 255, 255, 1.0);
+            self.grid_color = Color::rgba(217, 222, 232, 1.0);
+            self.text_color = Color::rgba(23, 32, 51, 1.0);
+            self.crosshair_color = Color::rgba(102, 112, 133, 0.7);
+            self.bullish_color = Color::rgba(10, 79, 73, 1.0);
+            self.bearish_color = Color::rgba(208, 58, 15, 1.0);
+            self.unchanged_color = Color::rgba(102, 112, 133, 1.0);
+        }
+        self.line_color = None;
+    }
+
     /// Übernimmt die gesetzten Farben der Palette.
     pub fn apply_palette(&mut self, palette: &Palette) {
         if let Some(c) = palette.bg {

@@ -1,0 +1,5 @@
+# Nur Konfiguration — wrangler wird nicht über dieses Repo installiert:
+#   npx wrangler dev   (in diesem Ordner)
+name = "kestrel-loom-snapshot"
+main = "src/index.js"
+compatibility_date = "2025-01-01"
