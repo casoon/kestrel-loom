@@ -35,7 +35,7 @@ const LABEL_FONT_PX: f32 = 11.0;
 pub const PRICE_LINE_HIT_PX: f64 = 5.0;
 
 /// Hexfarben (`#rrggbb[aa]`) als Serde-Format — dieselbe Schreibweise wie bei der Palette.
-mod hex_color {
+pub(crate) mod hex_color {
     use super::Color;
     use serde::{Deserialize, Deserializer, Serializer};
 
@@ -92,6 +92,10 @@ pub struct Marker {
     /// Kurzer Text neben dem Marker.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
+    /// Begründung, mehrzeilig: warum der Marker dort steht. Der Kern zeichnet sie nicht;
+    /// `markers_at` liefert sie mit, der Einbettende zeigt sie als Hinweis.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
     /// Kennung für den Einbettenden; der Kern wertet sie nicht aus.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
@@ -623,6 +627,7 @@ mod tests {
             shape: MarkerShape::Circle,
             color: Color::rgb(255, 0, 0),
             text: None,
+            detail: None,
             id: None,
         }
     }
@@ -683,6 +688,28 @@ mod tests {
         assert_eq!(state.markers_at(p.x, p.y).len(), 1);
         assert!(state.markers_at(p.x, p.y - 40.0).is_empty());
         assert!(state.markers_at(p.x + 60.0, p.y).is_empty());
+    }
+
+    #[test]
+    fn the_detail_text_travels_with_the_marker_and_through_json() {
+        let mut state = state();
+        let mut m = marker(1_000_000 + 10 * 300, MarkerPosition::Above);
+        m.detail = Some("EMA 20 kreuzt EMA 50\nER 0.62".into());
+        state.set_markers(vec![m]);
+        let p = state.place_markers()[0];
+        let hit = state.markers_at(p.x, p.y);
+        assert_eq!(
+            hit[0].detail.as_deref(),
+            Some("EMA 20 kreuzt EMA 50\nER 0.62")
+        );
+        let json = serde_json::to_string(&hit).unwrap();
+        assert!(
+            json.contains(r#""detail":"EMA 20 kreuzt EMA 50\nER 0.62""#),
+            "{json}"
+        );
+        // Ohne Begründung steht das Feld nicht im JSON.
+        let plain = serde_json::to_string(&marker(0, MarkerPosition::At)).unwrap();
+        assert!(!plain.contains("detail"));
     }
 
     #[test]

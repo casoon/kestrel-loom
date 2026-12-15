@@ -167,7 +167,7 @@ arm(kind | null)  armed()  pendingText()  commitText(text)  cancelText()`}
   lang="js"
   name="markers"
   signature={`set(markers)  clear()  get()  at(x, y)
-marker: { time, position, shape, color, text?, id? }`}
+marker: { time, position, shape, color, text?, detail?, id? }`}
 >
   Arrows and dots on bars, drawn over the candles. `position` is `above` (over the high), `below`
   (under the low) or `at` (on the close); `shape` is `arrowUp`, `arrowDown`, `circle` or `square`;
@@ -175,7 +175,53 @@ marker: { time, position, shape, color, text?, id? }`}
   containing it. Markers are about 10 px at any zoom, optional `text` stands next to them, and
   markers on the same bar and side stack. A time outside the data or in a trading pause draws
   nothing. `set` replaces all markers and throws on an invalid entry, keeping the old ones.
-  `at(x, y)` returns the markers under a point in chart pixels, for tooltips.
+  `at(x, y)` returns the markers under a point in chart pixels, for tooltips. `detail` is an
+  optional multi-line reason (`'\n'` between lines): the chart does not draw it, `at` hands it
+  back so the page can show it as a tooltip, see [Explanation layer](../../guides/explanation-layer/).
+</ApiEntry>
+
+<ApiEntry
+  kind="group"
+  lang="js"
+  name="regime"
+  signature={`set(bands)  clear()  get()  fromIndicator(name, params?, mapping?)
+band: { from, to, kind, color?, label? }`}
+>
+  Translucent vertical bands behind the candles for the time ranges in which the market was in a
+  state. `from` and `to` are Unix seconds and `to` is exclusive: a band snaps to the bars it
+  touches (a partly covered bar counts), and a band that starts where the previous one ends does
+  not overlap it. `kind` is `trend-up`, `trend-down`, `range`, `volatile` or a name of your own;
+  the four known kinds take their colors from the palette (`up`, `down`, `text`, and an amber for
+  `volatile`), so `view.theme` and `view.palette` change them. `color` is a hex value; without an
+  alpha part (`#rrggbb`) it is drawn at 14 % opacity. `label` is drawn at the top of the band when
+  it fits. `set` throws on an empty `kind` or a `to` before `from` and keeps the old bands.
+  `fromIndicator` derives the bands from the `state` of a kestrel-chartkit indicator and returns
+  them; `mapping` is `{ state: kind | { kind, color?, label? } }`. Today `market_state_chain` is
+  the one indicator that reports regimes, and its default mapping is `up_trend` → `trend-up`,
+  `down_trend` → `trend-down`, `compression` → `range`, `chaos` → `volatile`; the weak states get
+  no band. Bars without a mapped state break a band. The result is a snapshot of the current
+  candles. Regime bands are not part of undo or of `state.export()`.
+</ApiEntry>
+
+<ApiEntry
+  kind="group"
+  lang="js"
+  name="scoreStrip"
+  signature={`set(strip)  clear()  get()  at(time)
+strip: { values: [{ time, value }], min, max, colors?, height? }`}
+>
+  A thin pane between the price chart and the indicator panes with one colored cell per bar. A
+  value belongs to the bar that contains its `time` (the last one wins); `min`, `max` and the
+  middle of the range map to `colors` = `[low, mid, high]` (hex; default: the palette's down
+  color, a neutral, the up color) with a linear blend between them and clamping outside. `height`
+  is in pixels (4–40, default 12). The strip takes its height from the price chart: indicator
+  panes keep their shares and separators, and `indicators.layout()` lists the strip as
+  `{ id: 'score-strip', heightPx, fixed: true }` between `main` and the panes. Without indicator
+  panes it sits above the time axis. `at(time)` returns `{ time, value, color, min, max }` for the
+  bar containing `time`, or `null`; the crosshair over the strip shows the value on the price
+  axis, and `indicators.valuesAt` and `onCrosshair` carry `scoreStrip` and `regime` for the bar.
+  `set` throws on `min >= max`, a non-finite value or a `colors` list that is not three hex
+  values, and keeps the old strip.
 </ApiEntry>
 
 <ApiEntry
@@ -226,9 +272,9 @@ state() → { active, playing, index, time, total }`}
 snapshot.svg(spec, { width = 800, height = 450, wasm }) → Promise<string>`}
 >
   Chart images without a canvas. `chart.snapshot.svg()` renders the chart as it is now — size,
-  range, theme, indicators, drawings, markers and price lines — to a standalone SVG string.
+  range, theme, indicators, drawings, markers, price lines, regime bands and the score strip — to a standalone SVG string.
   The module-level `snapshot.svg` builds a chart from a JSON description (`candles`, `timeframe`,
-  `theme`, `palette`, `candleStyle`, `indicators`, `markers`, `priceLines`, `tools`, `visible`, …)
+  `theme`, `palette`, `candleStyle`, `indicators`, `markers`, `priceLines`, `regime`, `scoreStrip`, `tools`, `visible`, …)
   and needs no chart instance, so it runs in Node and Workers; `wasm` is passed to the module
   loader there. It rejects on an invalid description. The façade equivalents are `snapshotSvg()`
   and the free function `renderSvg(specJson, width, height)`. Format and PNG conversion:
@@ -252,12 +298,13 @@ state.export()  state.import(json)`}
   lang="js"
   name="onCrosshair"
   signature={`onCrosshair(cb) → unsubscribe
-cb({ time, bar, indicators })`}
+cb({ time, bar, indicators, scoreStrip, regime })`}
 >
   Calls `cb` when the bar under the crosshair changes or the crosshair leaves the chart, so a legend
   needs no polling. `bar` is `{ open, high, low, close, volume }` and `indicators` is the result of
   `indicators.valuesAt()` for that bar. Off the chart `time` and `bar` are `null` and `indicators`
-  holds the values of the last bar. The callback is not called for new data; use
+  holds the values of the last bar. `scoreStrip` is `scoreStrip.at()` for that bar and `regime` the
+  regime band over it (or `null`). The callback is not called for new data; use
   `indicators.valuesAt()` for that.
 </ApiEntry>
 

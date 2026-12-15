@@ -1592,6 +1592,7 @@ fn marker(
         shape,
         color: Color::rgb(34, 197, 94),
         text: None,
+        detail: None,
         id: None,
     }
 }
@@ -1839,4 +1840,265 @@ fn an_invalid_price_format_is_rejected_and_keeps_the_old_one() {
         state.price_format,
         kestrel_loom::core::PriceFormat::default()
     );
+}
+
+// --- Erklärungsebene: Regime-Bänder und Score-Streifen ---
+
+fn regime_band(
+    state: &ChartState,
+    first: usize,
+    after_last: usize,
+    kind: &str,
+) -> kestrel_loom::core::RegimeBand {
+    let time = |bar: usize| state.candles()[bar].time;
+    kestrel_loom::core::RegimeBand {
+        from: time(first),
+        to: time(after_last),
+        kind: kind.to_string(),
+        color: None,
+        label: None,
+    }
+}
+
+/// Ein Kerzendocht: kurze senkrechte Linie (Gitterlinien laufen über die ganze Höhe).
+fn is_candle(command: &RenderCommand) -> bool {
+    matches!(
+        command,
+        RenderCommand::Line { x1, y1, x2, y2, .. } if x1 == x2 && (y2 - y1).abs() < 100.0
+    )
+}
+
+/// Breite der Preisachsenspalte: ihr deckendes Rechteck ist so hoch wie der Preischart
+/// und kein Band.
+const AXIS_COLUMN_X: f64 = 736.0;
+
+#[test]
+fn regime_bands_are_drawn_behind_the_candles_on_the_bars_they_cover() {
+    let mut state = fitted(60);
+    let before = frame(&mut state, &RenderExtras::default());
+    let mut labelled = regime_band(&state, 30, 50, "trend-down");
+    labelled.label = Some("Abwärts".to_string());
+    let bands = vec![regime_band(&state, 5, 30, "range"), labelled];
+    state.set_regime(bands).unwrap();
+    let after = frame(&mut state, &RenderExtras::default());
+
+    assert_golden("regime_bands_behind_candles", added_lines(&before, &after));
+
+    // Reihenfolge: die Bänder kommen vor der ersten Kerze und vor dem Volumen.
+    let first_candle = after.iter().position(is_candle).expect("Kerzen");
+    let band_rects: Vec<(usize, f64, f64)> = after
+        .iter()
+        .enumerate()
+        .filter_map(|(i, c)| match c {
+            RenderCommand::Rect {
+                x, width, height, ..
+            } if *height == 400.0 && *x < AXIS_COLUMN_X => Some((i, *x, *width)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(band_rects.len(), 2, "{band_rects:?}");
+    assert!(band_rects.iter().all(|(i, _, _)| *i < first_candle));
+
+    // Das erste Band reicht von der linken Kante der Bar 5 bis zur rechten der Bar 29;
+    // das zweite beginnt genau dort, ohne Lücke.
+    let vp = &state.viewport;
+    let (a, b) = (band_rects[0], band_rects[1]);
+    assert!((a.1 - vp.bar_to_x(4.5)).abs() < 1e-9);
+    assert!((a.1 + a.2 - vp.bar_to_x(29.5)).abs() < 1e-9);
+    assert!((b.1 - (a.1 + a.2)).abs() < 1e-9);
+}
+
+#[test]
+fn regime_bands_follow_the_visible_range_and_clear() {
+    let mut state = fitted(60);
+    let band = regime_band(&state, 5, 15, "trend-up");
+    state.set_regime(vec![band]).unwrap();
+    let bands_drawn = |state: &mut ChartState| {
+        frame(state, &RenderExtras::default())
+            .iter()
+            .filter(|c| {
+                matches!(c, RenderCommand::Rect { x, height, .. }
+                    if *height == 400.0 && *x < AXIS_COLUMN_X)
+            })
+            .count()
+    };
+    assert_eq!(bands_drawn(&mut state), 1);
+    state.set_bars(30.0, 59.0);
+    assert_eq!(bands_drawn(&mut state), 0, "außerhalb des Ausschnitts");
+    state.set_bars(0.0, 59.0);
+    assert_eq!(bands_drawn(&mut state), 1);
+    state.clear_regime();
+    assert_eq!(bands_drawn(&mut state), 0);
+}
+
+fn strip_values(state: &ChartState, bars: std::ops::Range<usize>) -> Vec<(i64, f64)> {
+    bars.map(|bar| {
+        let phase = bar as f64 / 6.0;
+        (state.candles()[bar].time.get(), phase.sin())
+    })
+    .collect()
+}
+
+fn score_strip(values: Vec<(i64, f64)>, height: f64) -> kestrel_loom::core::ScoreStrip {
+    kestrel_loom::core::ScoreStrip {
+        values: values
+            .into_iter()
+            .map(|(time, value)| kestrel_loom::core::ScoreValue {
+                time: kestrel_loom::core::Seconds::new(time),
+                value,
+            })
+            .collect(),
+        min: -1.0,
+        max: 1.0,
+        colors: Some([
+            Color::rgb(220, 60, 60),
+            Color::rgb(120, 120, 120),
+            Color::rgb(60, 200, 90),
+        ]),
+        height,
+    }
+}
+
+#[test]
+fn the_score_strip_draws_one_cell_per_bar_above_the_time_axis() {
+    let mut state = fitted(60);
+    let before = frame(&mut state, &RenderExtras::default());
+    let values = strip_values(&state, 10..40);
+    state
+        .set_score_strip(Some(score_strip(values, 12.0)))
+        .unwrap();
+    let after = frame(&mut state, &RenderExtras::default());
+
+    // Zeitachse (20) und Zeitleiste liegen unter dem Streifen.
+    let below = 20.0 + SCROLLBAR_HEIGHT;
+    assert_eq!(state.viewport.pane_inset, below + 12.0);
+    let top = 400.0 - below - 12.0;
+    let cells: Vec<(f64, f64)> = after
+        .iter()
+        .filter_map(|c| match c {
+            RenderCommand::Rect {
+                x,
+                y,
+                width,
+                height,
+                ..
+            } if *y == top && *height == 12.0 => Some((*x, *width)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(cells.len(), 30, "eine Zelle je Bar mit Wert");
+    // Die Zellen stoßen ohne Naht aneinander.
+    for pair in cells.windows(2) {
+        assert!((pair[0].0 + pair[0].1 - pair[1].0).abs() < 1e-9, "{pair:?}");
+    }
+    // Die Kerzen sind kleiner geworden: der Preischart hat den Platz abgegeben.
+    assert!(
+        added_lines(&before, &after).contains(&format!(
+            "text (794.00,{:.2}) size=9.00 \"Score\"",
+            top + 6.0
+        )),
+        "{}",
+        added_lines(&before, &after)
+    );
+    assert_golden("score_strip_cells", cells_text(&after, top));
+}
+
+/// Nur die Streifenzellen und ihre Beschriftung, als stabiler Text.
+fn cells_text(commands: &[RenderCommand], top: f64) -> String {
+    commands
+        .iter()
+        .filter(|c| match c {
+            RenderCommand::Rect { y, height, .. } => *y == top && *height < 40.0,
+            RenderCommand::Text { text, .. } => text == "Score",
+            _ => false,
+        })
+        .map(format_command)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[test]
+fn the_score_strip_takes_its_height_from_the_price_chart_and_keeps_the_panes() {
+    let pane = |id: &str| {
+        let mut p = IndicatorPane::new(id, "rsi", HashMap::new(), 0.28).unwrap();
+        update_indicator_panes(std::slice::from_mut(&mut p), &[]);
+        p
+    };
+    let rsi = vec![pane("pane-rsi")];
+
+    let mut state = fitted(120);
+    let mut panes = rsi;
+    update_indicator_panes(&mut panes, state.candles());
+    let extras = RenderExtras {
+        indicator_panes: &panes,
+        ..RenderExtras::default()
+    };
+    let without = frame(&mut state, &extras);
+    let main_without = 400.0 - state.viewport.pane_inset;
+
+    let values = strip_values(&state, 0..120);
+    state
+        .set_score_strip(Some(score_strip(values, 16.0)))
+        .unwrap();
+    let with = frame(&mut state, &extras);
+    let main_with = 400.0 - state.viewport.pane_inset;
+
+    // Der Preischart verliert genau die Streifenhöhe …
+    assert_eq!(main_without - main_with, 16.0);
+    // … und der Streifen sitzt auf der Kante zum ersten Pane.
+    let region = 400.0 * (1.0 - 0.28);
+    assert_eq!(main_with, region - 16.0);
+    let strip_rows = with
+        .iter()
+        .filter(|c| matches!(c, RenderCommand::Rect { y, height, .. } if *y == region - 16.0 && *height == 16.0))
+        .count();
+    assert!(strip_rows > 0);
+    // Die Pane-Fläche liegt unverändert: dieselben Hintergrundrechtecke wie zuvor.
+    let pane_backgrounds = |commands: &[RenderCommand]| -> Vec<String> {
+        commands
+            .iter()
+            .filter(|c| matches!(c, RenderCommand::Rect { y, .. } if *y == region))
+            .map(format_command)
+            .collect()
+    };
+    assert_eq!(pane_backgrounds(&without), pane_backgrounds(&with));
+    assert!(!pane_backgrounds(&with).is_empty());
+}
+
+#[test]
+fn the_axis_zone_and_crosshair_follow_the_strip() {
+    use kestrel_loom::core::{IndicatorPane as Pane, Seconds};
+    let panes: Vec<Pane> = Vec::new();
+    let mut state = fitted(60);
+    let values = strip_values(&state, 0..60);
+    state
+        .set_score_strip(Some(score_strip(values, 12.0)))
+        .unwrap();
+    frame(
+        &mut state,
+        &RenderExtras {
+            indicator_panes: &panes,
+            ..RenderExtras::default()
+        },
+    );
+
+    // Der Wert unter dem Fadenkreuz steht im Abruf, mit der Bar-Zeit.
+    let time = state.candles()[20].time;
+    let reading = state.score_at(Seconds::new(time.get() + 30)).unwrap();
+    assert_eq!(reading.time, time);
+    assert!((reading.value - (20.0_f64 / 6.0).sin()).abs() < 1e-12);
+}
+
+#[test]
+fn removing_the_strip_restores_the_full_price_chart() {
+    let mut state = fitted(60);
+    let values = strip_values(&state, 0..60);
+    state
+        .set_score_strip(Some(score_strip(values, 12.0)))
+        .unwrap();
+    frame(&mut state, &RenderExtras::default());
+    assert!(state.viewport.pane_inset > 0.0);
+    state.set_score_strip(None).unwrap();
+    frame(&mut state, &RenderExtras::default());
+    assert_eq!(state.viewport.pane_inset, 0.0);
 }

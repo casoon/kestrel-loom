@@ -287,6 +287,10 @@ pub struct ChartState {
     /// Preislinien, vom Einbettenden gesetzt; ziehbare melden ihre Bewegung über
     /// [`ChartState::take_price_line_events`].
     pub price_lines: Vec<super::annotations::PriceLine>,
+    /// Regime-Bänder hinter den Kerzen, vom Einbettenden gesetzt.
+    pub regime: Vec<super::explain::RegimeBand>,
+    /// Score-Streifen unter dem Preischart, vom Einbettenden gesetzt.
+    pub score_strip: Option<super::explain::ScoreStrip>,
     /// Preisformat des Instruments (`view.priceFormat`).
     pub price_format: PriceFormat,
     /// Größte Stellenzahl der geladenen OHLC-Werte, höchstens 8.
@@ -321,6 +325,8 @@ impl ChartState {
             magnet_mode: MagnetMode::Off,
             markers: Vec::new(),
             price_lines: Vec::new(),
+            regime: Vec::new(),
+            score_strip: None,
             price_format: PriceFormat::default(),
             data_decimals: 0,
             replay: None,

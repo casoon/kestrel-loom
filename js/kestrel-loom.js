@@ -46,7 +46,8 @@ export const snapshot = {
    *
    * @param {object} spec  `{ candles, timeframe?, theme?, palette?, candleStyle?,
    *   showVolume?, showGrid?, showLastPrice?, showScrollbar?, logScale?,
-   *   timezoneOffsetMinutes?, indicators?, markers?, priceLines?, tools?, visible? }`
+   *   timezoneOffsetMinutes?, indicators?, markers?, priceLines?, regime?, scoreStrip?,
+   *   tools?, visible? }`
    *   — Felder und Formate siehe `docs/guides/snapshots.md`
    * @param {object} [opts]
    * @param {number} [opts.width=800]
@@ -161,6 +162,8 @@ export async function createChart(canvas, options = {}) {
       time: r.crosshair ? r.time : null,
       bar: r.crosshair ? r.bar : null,
       indicators: r.indicators,
+      scoreStrip: r.scoreStrip ?? null,
+      regime: r.regime ?? null,
     };
     for (const cb of [...crosshairListeners]) cb(event);
   }
@@ -681,9 +684,11 @@ export async function createChart(canvas, options = {}) {
 
     markers: {
       /**
-       * Ersetzt alle Marker an Kerzen: `[{ time, position, shape, color, text?, id? }]`.
+       * Ersetzt alle Marker an Kerzen: `[{ time, position, shape, color, text?, detail?, id? }]`.
        * `time` in Sekunden — der Marker sitzt an der Bar, die diese Zeit enthält, und
-       * fehlt, wo es keine gibt. `position`: `'above'` (über dem Hoch), `'below'`
+       * fehlt, wo es keine gibt. `detail` ist die mehrzeilige Begründung (`'\n'`), die
+       * `at()` mitliefert — der Chart zeichnet sie nicht, der Einbettende zeigt sie als
+       * Hinweis. `position`: `'above'` (über dem Hoch), `'below'`
        * (unter dem Tief) oder `'at'` (auf dem Schlusskurs); mehrere auf derselben Bar
        * und Seite stapeln sich. `shape`: `'arrowUp'`, `'arrowDown'`, `'circle'` oder
        * `'square'`; `color` als Hex (`#rrggbb[aa]`). Ein ungültiger Eintrag wirft, und
@@ -696,6 +701,67 @@ export async function createChart(canvas, options = {}) {
       get: () => parse(chart.getMarkers(), []),
       /** Die Marker unter einem Punkt in Chart-Pixeln — für einen Hinweis beim Überfahren. */
       at: (x, y) => parse(chart.markersAt(x, y), []),
+    },
+
+    regime: {
+      /**
+       * Ersetzt alle Regime-Bänder: `[{ from, to, kind, color?, label? }]`. Durchscheinende
+       * senkrechte Flächen hinter den Kerzen. `from`/`to` in Sekunden, `to` ausschließlich:
+       * ein Band rastet auf die Bars ein, die es berührt, und zwei Bänder, bei denen das
+       * zweite endet, wo das erste beginnt, überlappen nicht. `kind`: `'trend-up'`,
+       * `'trend-down'`, `'range'`, `'volatile'` (Farben aus der Palette, mit `view.theme()`
+       * und `setPalette` austauschbar) oder ein eigener Name; `color` als Hex — ohne
+       * Alphawert (`#rrggbb`) mit 14 % Deckkraft; `label` steht oben im Band, soweit er
+       * hineinpasst. Ein ungültiger Eintrag wirft, und die alten Bänder bleiben.
+       */
+      set: (bands) =>
+        chart.setRegime(
+          JSON.stringify(
+            bands.map((b) => ({ ...b, from: Math.trunc(Number(b.from)), to: Math.trunc(Number(b.to)) })),
+          ),
+        ),
+      clear: () => chart.clearRegime(),
+      /** Die gesetzten Bänder. */
+      get: () => parse(chart.getRegime(), []),
+      /**
+       * Leitet die Bänder aus dem Zustand eines Chartkit-Indikators ab und setzt sie; gibt
+       * sie zurück. Heute meldet `market_state_chain` einen Zustand (`up_trend`,
+       * `down_trend`, `compression`, `chaos`, `up_weak`, `down_weak`): ohne `mapping` werden
+       * die ersten vier zu `trend-up`, `trend-down`, `range` und `volatile`, die schwachen
+       * bleiben ohne Band. `mapping` ordnet Zustände neu zu: `{ zustand: 'art' | { kind,
+       * color?, label? } }`; was nicht darin steht, bleibt ohne Band. Eine Momentaufnahme
+       * der jetzigen Kerzen — nach neuen Daten erneut aufrufen.
+       */
+      fromIndicator: (name, params = {}, mapping = {}) =>
+        parse(
+          chart.setRegimeFromIndicator(name, JSON.stringify(params), JSON.stringify(mapping)),
+          [],
+        ),
+    },
+
+    scoreStrip: {
+      /**
+       * Setzt den Score-Streifen: ein dünnes Pane zwischen Preischart und Indikator-Panes,
+       * eine Zelle je Bar auf einer divergierenden Farbskala. `{ values: [{ time, value }],
+       * min, max, colors?, height? }`; `time` in Sekunden (die Bar, die sie enthält; bei
+       * mehreren Werten gilt der letzte), `min`/`max` die Enden der Skala, `colors`
+       * `[niedrig, Mitte, hoch]` als Hex (sonst Bär-Farbe, neutral, Bull-Farbe der Palette),
+       * `height` in Pixeln (4–40, Standard 12). Der Streifen nimmt seine Höhe vom
+       * Preischart; Indikator-Panes und ihre Trennlinien bleiben, wie sie sind. Ein
+       * ungültiger Wert wirft, und der alte Streifen bleibt.
+       */
+      set: (strip) =>
+        chart.setScoreStrip(
+          JSON.stringify({
+            ...strip,
+            values: strip.values.map((v) => ({ time: Math.trunc(Number(v.time)), value: v.value })),
+          }),
+        ),
+      clear: () => chart.clearScoreStrip(),
+      /** Der gesetzte Streifen oder `null`. */
+      get: () => parse(chart.getScoreStrip(), null),
+      /** Wert an der Bar, die `time` enthält: `{ time, value, color, min, max }` oder `null`. */
+      at: (time) => parse(chart.scoreAt(t(time)), null),
     },
 
     priceLines: {
@@ -739,7 +805,8 @@ export async function createChart(canvas, options = {}) {
     /**
      * Ruft `cb({ time, bar, indicators })`, sobald die Bar unter dem Fadenkreuz wechselt
      * oder das Fadenkreuz den Chart verlässt. `bar` ist `{ open, high, low, close, volume }`;
-     * `indicators` wie `indicators.valuesAt()`. Außerhalb des Charts sind `time` und `bar`
+     * `indicators` wie `indicators.valuesAt()`, `scoreStrip` wie `scoreStrip.at()` und `regime`
+     * das Band über der Bar (oder `null`). Außerhalb des Charts sind `time` und `bar`
      * `null`, `indicators` gelten für die letzte Bar. Gibt eine Funktion zum Abmelden zurück.
      */
     onCrosshair(cb) {
@@ -809,6 +876,8 @@ export async function createChart(canvas, options = {}) {
     indicators: ['available', 'catalog', 'hasOwnPane', 'layout', 'lines', 'valuesAt'],
     tools: ['armed', 'pendingText', 'all', 'selected', 'snap'],
     markers: ['get', 'at'],
+    regime: ['get'],
+    scoreStrip: ['get', 'at'],
     priceLines: ['get'],
     compare: ['all'],
     replay: ['state'],

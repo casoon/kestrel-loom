@@ -1007,3 +1007,166 @@ fn replay_errors_and_data_updates() {
     let n: Vec<serde_json::Value> = serde_json::from_str(&chart.get_candles()).unwrap();
     assert_eq!(n.len(), 25);
 }
+
+// --- Erklärungsebene ---
+
+const T0: i64 = 1_600_000_000;
+
+#[wasm_bindgen_test]
+fn regime_bands_are_set_read_and_cleared() {
+    let mut chart = chart_with_data(50);
+    let bands = format!(
+        r##"[{{"from":{},"to":{},"kind":"range","label":"Seitwärts"}},{{"from":{},"to":{},"kind":"trend-up","color":"#00ff00"}}]"##,
+        T0,
+        T0 + 20 * 300,
+        T0 + 20 * 300,
+        T0 + 40 * 300
+    );
+    chart.set_regime(&bands).unwrap();
+    let json = chart.get_regime();
+    assert!(
+        json.contains("Seitwärts") && json.contains("#00ff00"),
+        "{json}"
+    );
+    assert!(chart.is_dirty());
+
+    // Der Wert an einer Bar nennt das Band darüber.
+    let v = values(&mut chart, Some(T0 + 25 * 300));
+    assert_eq!(v["regime"]["kind"], "trend-up");
+    assert!(values(&mut chart, Some(T0 + 45 * 300))["regime"].is_null());
+
+    chart.clear_regime();
+    assert_eq!(chart.get_regime(), "[]");
+}
+
+#[wasm_bindgen_test]
+fn broken_regime_bands_are_rejected_and_keep_the_old_ones() {
+    let mut chart = chart_with_data(50);
+    chart
+        .set_regime(&format!(
+            r#"[{{"from":{T0},"to":{},"kind":"range"}}]"#,
+            T0 + 300
+        ))
+        .unwrap();
+    assert!(chart.set_regime("kein json").is_err());
+    assert!(chart
+        .set_regime(&format!(r#"[{{"from":{T0},"to":{T0},"kind":""}}]"#))
+        .is_err());
+    assert!(chart
+        .set_regime(&format!(
+            r#"[{{"from":{},"to":{T0},"kind":"range"}}]"#,
+            T0 + 300
+        ))
+        .is_err());
+    assert!(chart.get_regime().contains("range"));
+}
+
+#[wasm_bindgen_test]
+fn regime_can_be_derived_from_market_state_chain() {
+    let mut chart = chart_with_data(200);
+    let json = chart
+        .set_regime_from_indicator("market_state_chain", "{}", "")
+        .unwrap();
+    let bands: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert!(bands.as_array().is_some_and(|b| !b.is_empty()), "{json}");
+    assert_eq!(json, chart.get_regime(), "gesetzt und zurückgegeben");
+    // Ein Indikator ohne Zustand liefert kein Regime und lässt die Bänder stehen.
+    assert!(chart.set_regime_from_indicator("sma", "{}", "").is_err());
+    assert_eq!(json, chart.get_regime());
+    // Eigene Zuordnung.
+    let custom = chart
+        .set_regime_from_indicator(
+            "market_state_chain",
+            "{}",
+            r##"{"compression":{"kind":"stille","color":"#123456"}}"##,
+        )
+        .unwrap();
+    assert!(
+        custom.contains("stille") && !custom.contains("trend-up"),
+        "{custom}"
+    );
+}
+
+const STRIP: &str = r##"{"values":[{"time":1600000300,"value":0.5},{"time":1600000600,"value":-1}],"min":-1,"max":1,"colors":["#ff0000","#808080","#00ff00"],"height":14}"##;
+
+#[wasm_bindgen_test]
+fn the_score_strip_is_set_read_queried_and_cleared() {
+    let mut chart = chart_with_data(50);
+    chart.set_score_strip(STRIP).unwrap();
+    assert!(chart.get_score_strip().contains("\"height\":14.0"));
+
+    let hit: serde_json::Value = serde_json::from_str(&chart.score_at(T0 + 300 + 20)).unwrap();
+    assert_eq!(hit["value"], 0.5);
+    assert_eq!(hit["time"], T0 + 300, "Zeit der Bar");
+    assert_eq!(hit["min"], -1.0);
+    assert!(hit["color"].as_str().unwrap().starts_with("rgba("));
+    assert_eq!(chart.score_at(T0), "null", "ohne Wert nichts");
+
+    // Auch der Wert-an-Bar-Abruf trägt den Streifen.
+    assert_eq!(
+        values(&mut chart, Some(T0 + 600))["scoreStrip"]["value"],
+        -1.0
+    );
+
+    // Der Streifen steht im Pane-Layout, mit fester Pixelhöhe.
+    let layout: serde_json::Value = serde_json::from_str(&chart.get_pane_layout()).unwrap();
+    let strip = &layout.as_array().unwrap()[1];
+    assert_eq!(strip["id"], "score-strip");
+    assert_eq!(strip["heightPx"], 14.0);
+    let total: f64 = layout
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["heightFraction"].as_f64().unwrap())
+        .sum();
+    assert!((total - 1.0).abs() < 1e-9);
+
+    chart.clear_score_strip();
+    assert_eq!(chart.get_score_strip(), "null");
+    assert_eq!(chart.score_at(T0 + 300), "null");
+    assert_eq!(chart.get_pane_layout().matches("score-strip").count(), 0);
+}
+
+#[wasm_bindgen_test]
+fn a_broken_score_strip_is_rejected_and_keeps_the_old_one() {
+    let mut chart = chart_with_data(50);
+    chart.set_score_strip(STRIP).unwrap();
+    assert!(chart.set_score_strip("kein json").is_err());
+    assert!(chart
+        .set_score_strip(r#"{"values":[],"min":1,"max":1}"#)
+        .is_err());
+    assert!(chart
+        .set_score_strip(r##"{"values":[],"min":0,"max":1,"colors":["#fff000"]}"##)
+        .is_err());
+    assert!(chart.get_score_strip().contains("0.5"));
+}
+
+#[wasm_bindgen_test]
+fn marker_details_survive_the_round_trip() {
+    let mut chart = chart_with_data(50);
+    chart
+        .set_markers(
+            r##"[{"time":1600000300,"position":"above","shape":"circle","color":"#ef4444","detail":"Zeile 1\nZeile 2"}]"##,
+        )
+        .unwrap();
+    assert!(chart
+        .get_markers()
+        .contains(r#""detail":"Zeile 1\nZeile 2""#));
+}
+
+#[wasm_bindgen_test]
+fn snapshots_include_regime_and_score_strip() {
+    let mut chart = chart_with_data(50);
+    chart.fit_to_data();
+    let plain = chart.snapshot_svg();
+    chart
+        .set_regime(&format!(
+            r#"[{{"from":{T0},"to":{},"kind":"trend-up"}}]"#,
+            T0 + 20 * 300
+        ))
+        .unwrap();
+    chart.set_score_strip(STRIP).unwrap();
+    let explained = chart.snapshot_svg();
+    assert!(explained.contains("Score"));
+    assert!(explained.len() > plain.len());
+}

@@ -1,7 +1,7 @@
 //! Event System - Handle mouse/touch interactions (pan, zoom, click)
 
 use super::chart_renderer::scrollbar_geometry;
-use super::chart_renderer::{axis_zone_at, AxisZone, IndicatorPane};
+use super::chart_renderer::{axis_zone_at, strip_reserve_px, AxisZone, IndicatorPane};
 use super::chart_state::{ChartState, InteractionState};
 use super::pane_resize::{reset_pane_heights, separator_at, PaneDrag};
 use super::scrollbar::ScrollbarHit;
@@ -271,7 +271,14 @@ impl EventHandler {
     /// Die Achse unter `(x, y)`.
     fn axis_under(state: &ChartState, panes: &[IndicatorPane], x: f64, y: f64) -> Option<AxisZone> {
         let dims = &state.viewport.dimensions;
-        axis_zone_at(f64::from(dims.width), f64::from(dims.height), panes, x, y)
+        axis_zone_at(
+            f64::from(dims.width),
+            f64::from(dims.height),
+            panes,
+            strip_reserve_px(state, panes),
+            x,
+            y,
+        )
     }
 
     /// Cursor-Form an dieser Stelle: Größenänderung über einer Trennlinie, Greifhand

@@ -81,8 +81,10 @@ const T = {
     toggles: {
       volume: 'Volume', scrollbar: 'Time scrollbar', log: 'Log scale', lock: 'Lock price scale',
       artifacts: 'Indicator artifacts', magnet: 'Magnet for drawings',
-      position: 'Position', signals: 'Signals',
+      position: 'Position', signals: 'Signals', explain: 'Explain',
     },
+    explainNote:
+      'Explain is a demo heuristic computed in this page, not an indicator: the efficiency ratio over 20 bars and the slope of EMA 20 give the regime bands, the strip shows the distance of the close from EMA 20, and the markers are EMA 20 / EMA 50 crossings with their reason.',
     noteTitle: 'What runs here',
     note: [
       'The page loads ',
@@ -162,8 +164,10 @@ const T = {
     toggles: {
       volume: 'Volumen', scrollbar: 'Zeit-Scrollbar', log: 'Log-Skala', lock: 'Preisskala sperren',
       artifacts: 'Indikator-Artefakte', magnet: 'Magnet für Zeichnungen',
-      position: 'Position', signals: 'Signale',
+      position: 'Position', signals: 'Signale', explain: 'Erklären',
     },
+    explainNote:
+      'Erklären ist eine Demo-Heuristik, in dieser Seite gerechnet und kein Indikator: der Effizienzquotient über 20 Bars und die Steigung der EMA 20 ergeben die Regime-Bänder, der Streifen zeigt den Abstand des Schlusses zur EMA 20, die Marker sind Kreuzungen von EMA 20 und EMA 50 mit ihrer Begründung.',
     noteTitle: 'Was hier läuft',
     note: [
       'Die Seite lädt ',
@@ -193,6 +197,7 @@ const toggles = [
   ['magnet', false],
   ['position', false],
   ['signals', false],
+  ['explain', false],
 ] as const;
 ---
 
@@ -275,6 +280,7 @@ const toggles = [
             <canvas id="demo-chart" role="img" aria-label={T.canvas}></canvas>
             <div class="legend" id="demo-legend" aria-hidden="true"></div>
             <p class="hint" id="demo-hint" hidden></p>
+            <div class="tip" id="demo-tip" role="tooltip" hidden></div>
           </div>
 
           <aside class="panel" aria-label={T.panel}>
@@ -310,6 +316,7 @@ const toggles = [
                   ))
                 }
               </div>
+              <p class="note" id="demo-explain-note" hidden>{T.explainNote}</p>
             </section>
 
             <section class="library">
@@ -521,6 +528,27 @@ const toggles = [
     color: var(--heading);
     font-size: 12.5px;
     pointer-events: none;
+  }
+
+  .tip {
+    position: absolute;
+    z-index: 2;
+    max-width: 280px;
+    padding: 6px 10px;
+    border-radius: 8px;
+    background: var(--surface);
+    border: 1px solid var(--border-strong);
+    color: var(--heading);
+    font-size: 12.5px;
+    line-height: 1.45;
+    white-space: pre-line;
+    pointer-events: none;
+  }
+  .note {
+    margin: 8px 0 0;
+    font-size: 12px;
+    line-height: 1.45;
+    color: var(--muted);
   }
 
   .panel {

@@ -13,6 +13,7 @@ pub mod indicators;
 mod chart_state;
 mod config;
 mod events;
+mod explain;
 pub mod footprint;
 mod generator;
 pub mod heikin_ashi;
@@ -51,6 +52,11 @@ pub use chart_state::{
 };
 pub use config::ChartConfig;
 pub use events::{EventHandler, KeyboardEvent, MouseButton, MouseEvent, TouchEvent, WheelMode};
+pub use explain::{
+    regime_bands_from_indicator, score_color, RegimeBand, RegimeTarget, ScoreReading, ScoreStrip,
+    ScoreValue, SCORE_STRIP_DEFAULT_HEIGHT_PX, SCORE_STRIP_MAX_HEIGHT_PX,
+    SCORE_STRIP_MIN_HEIGHT_PX,
+};
 pub use footprint::{FootprintCandle, FootprintConfig, FootprintLevel, FootprintRenderer};
 pub use generator::{
     CandleGenerator, GeneratorConfig, MarketType, Scenario, Trend, VolatilityRegime,

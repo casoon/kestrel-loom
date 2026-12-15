@@ -29,6 +29,15 @@ const L = de
       positionOff: 'Position entfernt.',
       signalsSet: (n) => `${n} Signale: Kreuzungen von EMA 20 und EMA 50.`,
       signalsOff: 'Signale entfernt.',
+      explainSet: (bands, hits) =>
+        `Erklären: ${bands} Regime-Bänder, ${hits} Signale mit Begründung (Maus darüber). Demo-Heuristik, kein Indikator: Effizienzquotient über 20 Bars und Steigung der EMA 20; der Score ist der Abstand des Schlusses zur EMA 20.`,
+      explainOff: 'Erklärung entfernt.',
+      regimeTrendUp: 'Trend ↑',
+      regimeTrendDown: 'Trend ↓',
+      regimeRange: 'Range',
+      crossedUp: 'EMA 20 kreuzt über EMA 50',
+      crossedDown: 'EMA 20 kreuzt unter EMA 50',
+      scoreWord: 'Score',
       long: 'Long',
       short: 'Short',
       play: 'Abspielen',
@@ -71,6 +80,15 @@ const L = de
       positionOff: 'Position removed.',
       signalsSet: (n) => `${n} signals: crossings of EMA 20 and EMA 50.`,
       signalsOff: 'Signals removed.',
+      explainSet: (bands, hits) =>
+        `Explain: ${bands} regime bands, ${hits} signals with their reason (hover a marker). A demo heuristic, not an indicator: efficiency ratio over 20 bars and the slope of EMA 20; the score is the distance of the close from EMA 20.`,
+      explainOff: 'Explanation removed.',
+      regimeTrendUp: 'Trend ↑',
+      regimeTrendDown: 'Trend ↓',
+      regimeRange: 'Range',
+      crossedUp: 'EMA 20 crossed above EMA 50',
+      crossedDown: 'EMA 20 crossed below EMA 50',
+      scoreWord: 'Score',
       long: 'Long',
       short: 'Short',
       play: 'Play',
@@ -196,6 +214,7 @@ try {
     pointerTime = null;
     showQuote();
     placePosition();
+    placeExplain();
     placeSignals();
   };
 
@@ -483,37 +502,149 @@ try {
   }
   chart.onPriceLineDrag(showPosition);
 
-  // Signals: every crossing of EMA 20 over EMA 50 is a long, every crossing under a
-  // short. Computed from the bars here, not from the chart's indicators, so the
-  // markers do not depend on which indicators are shown.
-  let signalsOn = false;
-  function placeSignals() {
-    if (!signalsOn) {
-      chart.markers.clear();
-      return;
-    }
+  // --- Explain: when and why ---------------------------------------------------------
+
+  // A demo heuristic, computed from the bars here and clearly not a chartkit indicator:
+  // the efficiency ratio over 20 bars (net move over the path travelled, 0 = pure noise,
+  // 1 = a straight line) and the slope of EMA 20 in average bar ranges tell trend from
+  // range. The score is the distance of the close from EMA 20, squashed to -1..1.
+  const ER_BARS = 20;
+  const MIN_DWELL = 6; // a regime must hold this many bars before the band switches
+  function analyse() {
     const closes = bars.map((b) => b.c);
     const fast = ema(closes, 20);
     const slow = ema(closes, 50);
+    const range = bars.map((_, i) => {
+      const from = Math.max(0, i - 13);
+      let sum = 0;
+      for (let j = from; j <= i; j++) sum += bars[j].h - bars[j].l;
+      return sum / (i - from + 1) || 1e-9;
+    });
+    const er = closes.map((c, i) => {
+      if (i < ER_BARS) return NaN;
+      let path = 0;
+      for (let j = i - ER_BARS + 1; j <= i; j++) path += Math.abs(closes[j] - closes[j - 1]);
+      return path > 0 ? Math.abs(c - closes[i - ER_BARS]) / path : 0;
+    });
+    const raw = closes.map((_, i) => {
+      if (!Number.isFinite(er[i]) || i < 10) return 'range';
+      const slope = (fast[i] - fast[i - 10]) / range[i];
+      if (er[i] >= 0.3 && slope > 0.4) return 'trend-up';
+      if (er[i] >= 0.3 && slope < -0.4) return 'trend-down';
+      return 'range';
+    });
+    // Debounce: switch only after the new regime held for MIN_DWELL bars in a row.
+    const kind = [];
+    let current = raw[0];
+    let candidate = current;
+    let held = 0;
+    for (let i = 0; i < raw.length; i++) {
+      if (raw[i] === current) {
+        held = 0;
+      } else {
+        if (raw[i] === candidate) held++;
+        else {
+          candidate = raw[i];
+          held = 1;
+        }
+        if (held >= MIN_DWELL) {
+          // Take the switch back to where it began, so the band starts on the first bar.
+          for (let j = i - held + 1; j <= i; j++) kind[j] = raw[i];
+          current = raw[i];
+          held = 0;
+          continue;
+        }
+      }
+      kind[i] = current;
+    }
+    const score = closes.map((c, i) => Math.tanh((c - fast[i]) / (2 * range[i])));
+    return { fast, slow, er, kind, score };
+  }
+
+  const KIND_LABEL = {
+    'trend-up': L.regimeTrendUp,
+    'trend-down': L.regimeTrendDown,
+    range: L.regimeRange,
+  };
+  let explainOn = false;
+  function placeExplain() {
+    if (!explainOn) {
+      chart.regime.clear();
+      chart.scoreStrip.clear();
+      return;
+    }
+    const { kind, score } = analyse();
+    const step = SECONDS[tf];
+    const bands = [];
+    for (let i = 0; i < bars.length; i++) {
+      const last = bands.at(-1);
+      if (last && last.kind === kind[i]) {
+        last.to = bars[i].time + step;
+      } else {
+        bands.push({ from: bars[i].time, to: bars[i].time + step, kind: kind[i], label: KIND_LABEL[kind[i]] });
+      }
+    }
+    chart.regime.set(bands);
+    chart.scoreStrip.set({
+      values: bars.map((b, i) => ({ time: b.time, value: score[i] })),
+      min: -1,
+      max: 1,
+      height: 12,
+    });
+  }
+
+  // Signals: every crossing of EMA 20 over EMA 50 is a long, every crossing under a
+  // short. Computed from the bars here, not from the chart's indicators, so the
+  // markers do not depend on which indicators are shown. With Explain on, every
+  // marker carries its reason: the crossing, the efficiency ratio, the regime and the
+  // score at that bar.
+  let signalsOn = false;
+  function placeSignals() {
+    if (!signalsOn && !explainOn) {
+      chart.markers.clear();
+      return;
+    }
+    const { fast, slow, er, kind, score } = analyse();
+    const reason = (i, crossing) =>
+      explainOn
+        ? {
+            detail: `${crossing}\nER ${fmt(er[i])} · ${KIND_LABEL[kind[i]]} · ${L.scoreWord} ${fmt(score[i])}`,
+          }
+        : {};
     const markers = [];
     // The first 50 bars are the EMAs' warm-up.
     for (let i = 51; i < bars.length; i++) {
       const was = fast[i - 1] - slow[i - 1];
       const now = fast[i] - slow[i];
       if (was <= 0 && now > 0) {
-        markers.push({ time: bars[i].time, position: 'below', shape: 'arrowUp', color: '#2e9e6a', text: L.long, id: `long-${i}` });
+        markers.push({ time: bars[i].time, position: 'below', shape: 'arrowUp', color: '#2e9e6a', text: L.long, id: `long-${i}`, ...reason(i, L.crossedUp) });
       } else if (was >= 0 && now < 0) {
-        markers.push({ time: bars[i].time, position: 'above', shape: 'arrowDown', color: '#d1494b', text: L.short, id: `short-${i}` });
+        markers.push({ time: bars[i].time, position: 'above', shape: 'arrowDown', color: '#d1494b', text: L.short, id: `short-${i}`, ...reason(i, L.crossedDown) });
       }
     }
     chart.markers.set(markers);
   }
-  // Hovering a marker shows its label and bar time as the canvas tooltip.
+  // Hovering a marker with a reason shows it in a tooltip next to the pointer; a marker
+  // without one (Signals alone) shows its label and bar time as the canvas tooltip.
+  const tip = $('demo-tip');
+  const hideTip = () => {
+    tip.hidden = true;
+  };
+  canvas.addEventListener('mouseleave', hideTip);
   canvas.addEventListener('mousemove', (e) => {
-    if (!signalsOn) return;
+    if (!signalsOn && !explainOn) return;
     const box = canvas.getBoundingClientRect();
-    const [hit] = chart.markers.at(e.clientX - box.left, e.clientY - box.top);
-    canvas.title = hit ? `${hit.text} · ${timeText(hit.time)}` : '';
+    const x = e.clientX - box.left;
+    const y = e.clientY - box.top;
+    const [hit] = chart.markers.at(x, y);
+    canvas.title = hit && !hit.detail ? `${hit.text} · ${timeText(hit.time)}` : '';
+    if (!hit?.detail) return hideTip();
+    tip.textContent = `${hit.text ?? ''} · ${timeText(hit.time)}\n${hit.detail}`;
+    tip.hidden = false;
+    // Keep it inside the chart: flip to the left of the pointer near the right edge.
+    const flip = x + 16 + tip.offsetWidth > box.width;
+    tip.style.left = `${flip ? Math.max(4, x - 12 - tip.offsetWidth) : x + 16}px`;
+    tip.style.top = `${Math.max(4, Math.min(y + 16, box.height - tip.offsetHeight - 4))}px`;
   });
 
   // --- View switches -----------------------------------------------------------------
@@ -533,6 +664,13 @@ try {
       signalsOn = on;
       placeSignals();
     },
+    explain: (on) => {
+      explainOn = on;
+      placeExplain();
+      placeSignals();
+      hideTip();
+      $('demo-explain-note').hidden = !on;
+    },
   };
   const toggleInput = (name) => document.querySelector(`[data-toggle="${name}"]`);
   const setToggle = (name, on) => {
@@ -545,6 +683,11 @@ try {
       if (name === 'position' && !e.target.checked) status.textContent = L.positionOff;
       if (name === 'signals') {
         status.textContent = e.target.checked ? L.signalsSet(chart.markers.get().length) : L.signalsOff;
+      }
+      if (name === 'explain') {
+        status.textContent = e.target.checked
+          ? L.explainSet(chart.regime.get().length, chart.markers.get().length)
+          : L.explainOff;
       }
     });
   }
