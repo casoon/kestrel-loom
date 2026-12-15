@@ -1075,10 +1075,10 @@ try {
 
   // A link brings its timeframe: read it first (a bad link is ignored later, with a message),
   // load that series, then lay the state over the bars.
-  const linked = hashState();
-  if (linked) {
+  const fromLink = hashState();
+  if (fromLink) {
     try {
-      chart.state.fromUrl(linked);
+      chart.state.fromUrl(fromLink);
       const wanted = chart.view.timeframe();
       if (SECONDS[wanted]) tf = wanted;
     } catch {
@@ -1088,9 +1088,9 @@ try {
   loadBars();
   let startMessage = null;
   let restored = false;
-  if (linked !== null) {
+  if (fromLink !== null) {
     try {
-      chart.state.fromUrl(linked);
+      chart.state.fromUrl(fromLink);
       syncFromChart();
       restored = true;
       startMessage = L.linkRestored;
