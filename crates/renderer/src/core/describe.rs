@@ -566,6 +566,7 @@ mod tests {
                 color: Color::rgb(255, 0, 0),
                 text: None,
                 id: None,
+                detail: None,
             },
             // Außerhalb der Daten: zählt nicht.
             Marker {
@@ -575,6 +576,7 @@ mod tests {
                 color: Color::rgb(255, 0, 0),
                 text: None,
                 id: None,
+                detail: None,
             },
         ]);
         let line = |id: &str, price: f64| PriceLine {

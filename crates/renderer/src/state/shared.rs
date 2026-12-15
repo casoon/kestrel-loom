@@ -655,6 +655,7 @@ mod tests {
             color: Color::from_hex("#ff0000").unwrap(),
             text: Some("Kauf".into()),
             id: None,
+            detail: None,
         }]);
         state
             .set_price_lines(vec![PriceLine {
