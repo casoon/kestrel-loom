@@ -12,6 +12,7 @@ pub mod indicators;
 
 mod chart_state;
 mod config;
+mod describe;
 mod events;
 mod explain;
 pub mod footprint;
@@ -51,6 +52,7 @@ pub use chart_state::{
     ChartOptions, ChartState, CrosshairState, InteractionState, MagnetMode, Palette, PriceFormat,
 };
 pub use config::ChartConfig;
+pub use describe::{data_table, describe_chart, DataTable, Detail, Lang};
 pub use events::{EventHandler, KeyboardEvent, MouseButton, MouseEvent, TouchEvent, WheelMode};
 pub use explain::{
     regime_bands_from_indicator, score_color, RegimeBand, RegimeTarget, ScoreReading, ScoreStrip,

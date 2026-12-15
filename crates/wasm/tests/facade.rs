@@ -304,11 +304,143 @@ fn state_survives_an_export_import_roundtrip() {
     chart.fit_to_data();
     let before = format!("{:?}", chart.get_viewport_info());
     let json = chart.export_state().unwrap();
+    assert!(
+        !json.contains("\"candles\""),
+        "der Zustand trägt keine Daten: {json}"
+    );
 
-    let mut restored = WasmChart::new(800, 400, "5m").unwrap();
+    // Die Kerzen holt sich die Einbettung selbst; der Zustand legt nur die Ansicht darüber.
+    let mut restored = chart_with_data(100);
     restored.import_state(&json).unwrap();
 
     assert_eq!(format!("{:?}", restored.get_viewport_info()), before);
+}
+
+#[wasm_bindgen_test]
+fn state_carries_indicators_tools_view_options_and_annotations() {
+    let mut chart = chart_with_data(100);
+    chart
+        .add_indicator_instance("ema", r#"{"period":20}"#, "fast")
+        .unwrap();
+    chart.add_indicator_pane("rsi", "{}").unwrap();
+    chart.create_horizontal_line("h", 100.5).unwrap();
+    chart.set_show_volume(true);
+    chart.set_log_scale(true);
+    chart.set_wheel_mode("page").unwrap();
+    chart.set_magnet_mode("weak").unwrap();
+    chart.set_indicator_artifacts_enabled(true);
+    chart.set_timezone(60);
+    chart.set_price_format(r#"{"decimals":3}"#).unwrap();
+    chart.set_theme(false);
+    chart
+        .set_markers(
+            r##"[{"time":1600000600,"position":"above","shape":"circle","color":"#ff0000"}]"##,
+        )
+        .unwrap();
+    chart
+        .set_price_lines(r##"[{"id":"stop","price":99.5,"color":"#00ff00"}]"##)
+        .unwrap();
+    let json = chart.export_state().unwrap();
+
+    let mut restored = chart_with_data(100);
+    restored.import_state(&json).unwrap();
+    assert_eq!(restored.export_state().unwrap(), json);
+    assert!(restored.get_show_volume() && restored.is_log_scale());
+    assert_eq!(restored.get_magnet_mode(), "weak");
+    assert_eq!(restored.get_timezone_offset(), 60);
+    assert_eq!(restored.get_price_format(), r#"{"decimals":3}"#);
+    assert!(restored.get_indicator_lines().contains("fast"));
+    assert!(restored.get_tools().contains("\"h\""));
+    assert!(restored.get_markers().contains("circle"));
+    assert!(restored.get_price_lines().contains("stop"));
+
+    // Bad input leaves the chart as it was.
+    assert!(restored
+        .import_state(r#"{"v":2,"view":{"nope":1}}"#)
+        .is_err());
+    assert_eq!(restored.export_state().unwrap(), json);
+}
+
+#[wasm_bindgen_test]
+fn the_earlier_export_with_candles_still_imports() {
+    let v1 = {
+        let chart = chart_with_data(40);
+        let mut state = kestrel_loom::ChartState::new(800, 400, kestrel_loom::Timeframe::M5);
+        let candles: Vec<kestrel_loom::Candle> =
+            serde_json::from_str(&chart.get_candles()).unwrap();
+        state.set_candles(candles);
+        state.export().unwrap()
+    };
+    let mut fresh = WasmChart::new(800, 400, "5m").unwrap();
+    fresh.import_state(&v1).unwrap();
+    assert!(fresh.get_candles().contains("1600000000"));
+}
+
+#[wasm_bindgen_test]
+fn the_url_form_roundtrips() {
+    let mut chart = chart_with_data(100);
+    chart.add_indicator_pane("ema", r#"{"period":9}"#).unwrap();
+    chart.set_show_volume(true);
+    let json = chart.export_state().unwrap();
+    let url = chart.export_state_url().unwrap();
+    assert!(url.len() < json.len(), "kürzer als das JSON");
+
+    let mut restored = chart_with_data(100);
+    restored.import_state_url(&url).unwrap();
+    assert_eq!(restored.export_state().unwrap(), json);
+    assert!(restored.import_state_url("***").is_err());
+}
+
+#[wasm_bindgen_test]
+fn state_export_works_during_a_replay_and_import_is_refused() {
+    let mut chart = chart_with_data(100);
+    chart.add_indicator_pane("ema", "{}").unwrap();
+    chart.replay_start(1_600_000_000 + 50 * 300).unwrap();
+    let json = chart.export_state().unwrap();
+    assert!(json.contains("pane-ema") && !json.contains("\"range\""));
+    assert!(chart.import_state(&json).is_err());
+}
+
+#[wasm_bindgen_test]
+fn the_chart_describes_itself_in_two_languages() {
+    let mut chart = chart_with_data(60);
+    chart.add_indicator_pane("ema", r#"{"period":5}"#).unwrap();
+    let en = chart
+        .get_description("en", Some("TEST".into()), false)
+        .unwrap();
+    assert!(en.starts_with("TEST, 5m chart: 60 bars"), "{en}");
+    assert!(en.contains("Indicators at the last bar: ema(5)"), "{en}");
+    let de = chart.get_description("de-DE", None, false).unwrap();
+    assert!(de.starts_with("Chart 5m: 60 Bars"), "{de}");
+    let short = chart
+        .get_description("en", Some("TEST".into()), true)
+        .unwrap();
+    assert!(
+        short.starts_with("TEST 5m: close") && !short.contains('\n'),
+        "{short}"
+    );
+    assert!(chart.get_description("fr", None, false).is_err());
+    assert_eq!(
+        en,
+        chart
+            .get_description("en", Some("TEST".into()), false)
+            .unwrap()
+    );
+}
+
+#[wasm_bindgen_test]
+fn the_data_table_lists_the_visible_bars() {
+    let mut chart = chart_with_data(60);
+    chart.add_indicator_pane("ema", r#"{"period":5}"#).unwrap();
+    let table: serde_json::Value =
+        serde_json::from_str(&chart.get_data_table(10, "en").unwrap()).unwrap();
+    assert_eq!(table["rows"].as_array().unwrap().len(), 10);
+    assert_eq!(table["truncated"], true);
+    assert_eq!(table["columns"][0], "Time");
+    assert_eq!(table["columns"][6], "ema(5)");
+    let de: serde_json::Value =
+        serde_json::from_str(&chart.get_data_table(10, "de").unwrap()).unwrap();
+    assert_eq!(de["columns"][1], "Eröffnung");
 }
 
 #[wasm_bindgen_test]

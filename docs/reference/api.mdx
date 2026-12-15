@@ -21,6 +21,7 @@ order: 1
   autoInput = true,    // mouse, touch, keyboard
   autoRender = true,   // draw loop, only when dirty
   wheel = 'chart',     // 'chart' | 'page': who owns the wheel over the plot
+  a11y = true,         // true | false | { lang?, instrument?, table? }
 }) → Promise<Chart>`}
 >
   Loads the WebAssembly module, sizes the canvas with `devicePixelRatio`, wires input and starts
@@ -31,6 +32,13 @@ order: 1
   embedded in a scrolling page: only ⌘/Ctrl, pinch and sideways swipes go to the chart, a
   vertical swipe scrolls the page. Over the price and time axes the chart consumes the wheel in
   both modes. See [Mouse and trackpad](../../guides/interaction/).
+
+  `a11y` (default `true`) makes the canvas readable for assistive technology: `role="img"`, an
+  `aria-label` with a one-line summary and an `aria-describedby` that points to a visually hidden
+  element with the full `describe()` text, kept up to date after the view has settled (debounced,
+  never per frame). `a11y: { table: true }` adds a hidden data table of the visible bars;
+  `lang` (`'en'` or `'de'`, default `<html lang>`) and `instrument` shape the text. `false`
+  switches it all off. See [Accessibility](../../guides/accessibility/).
 </ApiEntry>
 
 ## Groups
@@ -237,7 +245,7 @@ line: { id, price, color, style?, width?, label?, axisLabel?, draggable? }`}
   applies). `update` merges the given fields (`label: null` removes the label) and returns
   `false` for an unknown id; `remove` does too. `set` throws on a missing or repeated `id` or a
   non-finite price and keeps the old lines. Price lines are not part of auto-scale; a line outside
-  the visible range is not drawn. Neither markers nor price lines are part of undo or of
+  the visible range is not drawn. Neither markers nor price lines are part of undo; both are part of
   `state.export()`.
 </ApiEntry>
 
@@ -284,13 +292,88 @@ snapshot.svg(spec, { width = 800, height = 450, wasm }) → Promise<string>`}
 <ApiEntry
   kind="group"
   lang="js"
-  name="scene · compare · state"
+  name="scene · compare"
   signature={`scene.set(scene)  scene.clear()
-compare.add(symbol, candles, color)  compare.remove(symbol)  compare.all()
-state.export()  state.import(json)`}
+compare.add(symbol, candles, color)  compare.remove(symbol)  compare.all()`}
 >
   A scene is kestrel-chartkit's `viz::scene::Scene`. Compare symbols are drawn as normalised
   percent performance.
+</ApiEntry>
+
+<ApiEntry
+  kind="group"
+  lang="js"
+  name="state"
+  signature={`state.export() → string        // JSON, schema 2, no candles
+state.import(json | object)    // schema 2 (whole or partial) or the earlier format with candles
+state.toUrl() → string         // compact link form, Base64url, no leading #
+state.fromUrl(text)`}
+>
+  The shareable state of a chart: what a user set up, not the data. `export()` returns JSON:
+
+  ```json
+  { "v": 2,
+    "view": { "timeframe": "5m", "range": [1700000000, 1700030000], "candleStyle": "candlestick",
+              "volume": true, "grid": true, "scrollbar": true, "lastPrice": true, "logScale": false,
+              "priceLocked": false, "magnet": "off", "wheel": "chart", "timezone": 0,
+              "artifacts": false, "priceFormat": { "decimals": 2 } },
+    "indicators": [{ "id": "pane-ema", "name": "ema", "params": { "period": 20 }, "height": 0.28 }],
+    "tools": [ … ], "markers": [ … ], "priceLines": [ … ],
+    "theme": "dark", "palette": { "up": "#22cc88" } }
+  ```
+
+  `view.range` is the visible time window in Unix seconds, `view.priceRange` appears only while
+  the price scale is locked, `priceFormat` only when set. `tools` are the drawings as in
+  `tools.all()` and restore exactly; `markers` and `priceLines` are the lists you gave
+  `markers.set` and `priceLines.set`. `theme` is `dark` or `light`; `palette` holds only the
+  colors that differ from that theme. Not part of the state: candles, compare symbols, scenes,
+  sessions, the scale mode `percent`/`indexed`, undo history.
+
+  `import` takes the schema-2 object or string, or the earlier format (`version`, `candles`,
+  `viewport`), which still sets candles and view as before. Every field is optional except `v`,
+  and a field that is present replaces what the chart has (`indicators` replaces all indicators,
+  `tools` all drawings); an absent field leaves it alone, so `{ "v": 2, "indicators": [...] }`
+  is a valid import. Unknown fields, an unknown schema version, a bad timeframe, theme or color
+  and an invalid indicator throw with a message that names the problem, and the import changes
+  nothing. Set the candles first (`data.set`), then import: `view.range` refers to them, and
+  `view.timeframe` switches the bar duration but does not load that timeframe's candles. The
+  `view.range` is applied as given, so it only fits data that cover that window.
+
+  `toUrl()` shortens the keys of the fixed levels and encodes the JSON as Base64url (UTF-8, no
+  padding, no dependency, no compression); put it in `location.hash` and read it back with
+  `fromUrl()`, which also tolerates a leading `#` or `s=`. The demo uses `#s=<text>`.
+
+  During a replay `export()` still describes the whole chart (settings, indicators, drawings,
+  markers, price lines) but leaves out `view.range` and `view.priceRange`, because the view then
+  follows the replay point; `import` and `fromUrl` throw until `replay.stop()`.
+</ApiEntry>
+
+<ApiEntry
+  kind="group"
+  lang="js"
+  name="describe · dataTable · a11y"
+  signature={`describe({ lang?, instrument?, short? }) → string
+dataTable({ maxRows = 50, lang? }) → { columns, rows, total, truncated }
+a11y.set({ lang?, instrument?, table? })  a11y.refresh()`}
+>
+  Text alternatives computed from the render model, not from the DOM. `describe()` summarises the
+  visible range: instrument and timeframe, number of bars with first and last time, open, close
+  and change in percent, a trend word (up, down or sideways, from the slope of a regression line
+  through the closes: a change under 0.5 % over the range is sideways), high and low with their
+  times, the last value of every active indicator, and how many price lines and markers are in
+  view. `lang` is `'en'` or `'de'` (German uses decimal commas); `instrument` is the name you give
+  the chart, which the chart itself does not know; `short` returns one line. The text is
+  deterministic: the same state gives the same string.
+
+  `dataTable()` lists the visible bars, the newest `maxRows` of them if there are more, as
+  `columns` (Time, Open, High, Low, Close, Volume, then one column per indicator line) and
+  `rows` of formatted text cells; `total` is the number of visible bars and `truncated` says
+  whether `rows` is shorter. Both are plain reads and do not wake the render loop.
+
+  `a11y.set` changes `lang`, `instrument` or `table` of the wrapper's hidden description at
+  runtime and writes it at once; `a11y.refresh()` writes it now instead of after the debounce.
+  The façade methods are `getDescription(lang, instrument, short)` and
+  `getDataTable(maxRows, lang)`.
 </ApiEntry>
 
 <ApiEntry

@@ -49,6 +49,11 @@ const T = {
       stop: ['Stop', 'End the replay and restore all bars'],
     },
     replaySpeed: 'Replay speed in bars per second',
+    share: 'Share',
+    copyLink: ['Copy link', 'Copy a link that restores the indicators, drawings, view switches and timeframe'],
+    tableTitle: 'Data table',
+    tableLead:
+      'The bars in view as a table, with the values of the active indicators: the same data the chart is drawn from, for screen readers and for copying. It follows pan, zoom and the timeframe.',
     canvas: 'Candlestick chart of synthetic bars with indicators, drawn by kestrel-loom',
     panel: 'Chart settings',
     presetsH: 'Presets',
@@ -132,6 +137,11 @@ const T = {
       stop: ['Stopp', 'Replay beenden und alle Bars wiederherstellen'],
     },
     replaySpeed: 'Replay-Tempo in Bars pro Sekunde',
+    share: 'Teilen',
+    copyLink: ['Link kopieren', 'Einen Link kopieren, der Indikatoren, Zeichnungen, Ansichtsschalter und Zeitrahmen wiederherstellt'],
+    tableTitle: 'Datentabelle',
+    tableLead:
+      'Die Bars im Bild als Tabelle, mit den Werten der aktiven Indikatoren: dieselben Daten, aus denen der Chart gezeichnet wird, für Screenreader und zum Kopieren. Sie folgt Verschieben, Zoom und Zeitrahmen.',
     canvas: 'Candlestick-Chart mit synthetischen Bars und Indikatoren, gezeichnet von kestrel-loom',
     panel: 'Chart-Einstellungen',
     presetsH: 'Presets',
@@ -264,6 +274,9 @@ const toggles = [
             <button type="button" data-replay="play" title={T.replay.play[1]} aria-pressed="false" disabled>{T.replay.play[0]}</button>
             <button type="button" data-replay="stop" title={T.replay.stop[1]} disabled>{T.replay.stop[0]}</button>
           </div>
+          <div class="seg" role="group" aria-label={T.share}>
+            <button type="button" id="demo-copy-link" title={T.copyLink[1]} disabled>{T.copyLink[0]}</button>
+          </div>
           <div class="seg" role="group" aria-label={T.replaySpeed}>
             {
               speeds.map((value, i) => (
@@ -332,6 +345,14 @@ const toggles = [
             </section>
           </aside>
         </div>
+
+        <details class="tablebox" id="demo-table-box">
+          <summary>{T.tableTitle}</summary>
+          <p class="quiet">{T.tableLead}</p>
+          <div class="tablescroll" tabindex="0" role="region" aria-label={T.tableTitle}>
+            <table id="demo-table"></table>
+          </div>
+        </details>
 
         <p class="status" id="demo-status" role="status">{T.noJs}</p>
       </div>
@@ -720,6 +741,50 @@ const toggles = [
     margin-left: auto;
     color: var(--muted);
     font-size: 11px;
+  }
+
+  .tablebox summary {
+    color: var(--heading);
+    cursor: pointer;
+  }
+  .tablebox .quiet {
+    margin: 8px 0;
+    font-size: 13px;
+  }
+  .tablescroll {
+    max-height: 320px;
+    overflow: auto;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+  }
+  .tablescroll :global(table) {
+    width: 100%;
+    border-collapse: collapse;
+    font-family: var(--font-mono);
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+  }
+  .tablescroll :global(caption) {
+    padding: 6px 8px;
+    color: var(--muted);
+    text-align: left;
+  }
+  .tablescroll :global(th),
+  .tablescroll :global(td) {
+    padding: 3px 8px;
+    border-bottom: 1px solid var(--border);
+    text-align: right;
+    white-space: nowrap;
+  }
+  .tablescroll :global(thead th) {
+    position: sticky;
+    top: 0;
+    background: var(--surface);
+    color: var(--heading);
+  }
+  .tablescroll :global(th[scope='row']) {
+    text-align: left;
+    font-weight: 500;
   }
 
   .status {

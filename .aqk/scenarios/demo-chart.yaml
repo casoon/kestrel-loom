@@ -22,6 +22,23 @@ steps:
         selector: "#count"
       value: Kerzen
     caption: The synthetic bars are loaded.
+  - action: wait
+    value: 800
+    expect:
+      type: attribute_equals
+      target:
+        selector: "#chart"
+      attribute: role
+      value: img
+    caption: The canvas is exposed as an image.
+  - action: wait
+    value: 100
+    expect:
+      type: text_contains
+      target:
+        selector: "#chart + div p"
+      value: Bars von
+    caption: The hidden description that aria-describedby points to is filled from the chart state.
   - action: select
     target:
       selector: "#indicator"
