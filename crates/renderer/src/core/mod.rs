@@ -1,6 +1,7 @@
 // Core types and chart state management
 
 mod adaptive_fps;
+mod annotations;
 mod bar_index;
 mod buffer;
 mod candle_buffer;
@@ -32,6 +33,9 @@ mod viewport;
 mod wheel;
 
 pub use adaptive_fps::{AdaptiveFPSConfig, AdaptiveFrameScheduler, FPSStats, RenderComplexity};
+pub use annotations::{
+    Marker, MarkerPosition, MarkerShape, PriceLine, PriceLineEvent, PriceLinePhase, PriceLineStyle,
+};
 pub use bar_index::BarIndex;
 pub use buffer::ChartBuffer;
 pub use candle_buffer::CandleBuffer;

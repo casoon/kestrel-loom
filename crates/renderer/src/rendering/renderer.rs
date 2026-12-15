@@ -304,6 +304,9 @@ pub trait Renderer {
         width: f64,
     );
 
+    /// Gefülltes Vieleck ohne Kontur — etwa die Spitze eines Pfeil-Markers.
+    fn fill_polygon(&mut self, points: &[(f64, f64)], color: Color);
+
     /// Horizontal line across an x-range.
     fn draw_horizontal_line(&mut self, y: f64, left: f64, right: f64, color: &Color, width: f64);
 
@@ -484,6 +487,16 @@ impl Renderer for BatchRenderer {
             style: LineStyle::Solid,
         });
         self.draw_polyline(points, stroke, width);
+    }
+
+    fn fill_polygon(&mut self, points: &[(f64, f64)], color: Color) {
+        // Wie die Fläche von `draw_area`: ein Linienzug mit Breite 0 ist ein Füllpolygon.
+        self.commands.push(RenderCommand::IndicatorLine {
+            points: points.to_vec(),
+            color,
+            width: 0.0,
+            style: LineStyle::Solid,
+        });
     }
 
     fn draw_horizontal_line(&mut self, y: f64, left: f64, right: f64, color: &Color, width: f64) {

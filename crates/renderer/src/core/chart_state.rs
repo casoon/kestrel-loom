@@ -190,6 +190,13 @@ pub struct ChartState {
     /// Bereitliegendes Werkzeug, Vorschau, laufende Änderung und Verlauf.
     pub tool_input: crate::tools::ToolInput,
     pub magnet_mode: MagnetMode,
+    /// Marker an Kerzen, vom Einbettenden gesetzt.
+    pub markers: Vec<super::annotations::Marker>,
+    /// Preislinien, vom Einbettenden gesetzt; ziehbare melden ihre Bewegung über
+    /// [`ChartState::take_price_line_events`].
+    pub price_lines: Vec<super::annotations::PriceLine>,
+    pub(super) price_line_drag: Option<super::annotations::PriceLineDrag>,
+    pub(super) price_line_events: Vec<super::annotations::PriceLineEvent>,
     dirty: bool,
 }
 
@@ -211,6 +218,10 @@ impl ChartState {
             selected_tools: Vec::new(),
             tool_input: crate::tools::ToolInput::default(),
             magnet_mode: MagnetMode::Off,
+            markers: Vec::new(),
+            price_lines: Vec::new(),
+            price_line_drag: None,
+            price_line_events: Vec::new(),
             dirty: true,
         }
     }

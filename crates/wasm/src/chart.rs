@@ -1299,6 +1299,90 @@ impl WasmChart {
         Ok(())
     }
 
+    // ========== Marker und Preislinien ==========
+
+    /// Ersetzt alle Marker. JSON-Array aus `{ time, position, shape, color, text?, id? }`:
+    /// `position` ist `above`, `below` oder `at`, `shape` `arrowUp`, `arrowDown`, `circle`
+    /// oder `square`, `color` ein Hexwert (`#rrggbb[aa]`), `time` in Sekunden — der Marker
+    /// sitzt an der Bar, die diese Zeit enthält. Bei Fehlern bleibt alles, wie es war.
+    #[wasm_bindgen(js_name = setMarkers)]
+    pub fn set_markers(&mut self, markers_json: &str) -> Result<(), JsValue> {
+        let markers: Vec<kestrel_loom::core::Marker> = serde_json::from_str(markers_json)
+            .map_err(|e| JsValue::from_str(&format!("Ungültige Marker: {e}")))?;
+        self.state.set_markers(markers);
+        Ok(())
+    }
+
+    /// Entfernt alle Marker.
+    #[wasm_bindgen(js_name = clearMarkers)]
+    pub fn clear_markers(&mut self) {
+        self.state.clear_markers();
+    }
+
+    /// Alle Marker als JSON-Array.
+    #[wasm_bindgen(js_name = getMarkers)]
+    pub fn get_markers(&self) -> String {
+        serde_json::to_string(&self.state.markers).unwrap_or_else(|_| "[]".to_string())
+    }
+
+    /// Die Marker unter dem Punkt `(x, y)` als JSON-Array — für Hinweise unter dem Zeiger.
+    #[wasm_bindgen(js_name = markersAt)]
+    pub fn markers_at(&self, x: f64, y: f64) -> String {
+        serde_json::to_string(&self.state.markers_at(x, y)).unwrap_or_else(|_| "[]".to_string())
+    }
+
+    /// Ersetzt alle Preislinien. JSON-Array aus `{ id, price, color, style?, width?, label?,
+    /// axisLabel?, draggable? }`: `style` ist `solid` (Standard), `dashed` oder `dotted`,
+    /// `axisLabel` (Standard `true`) die Marke an der Preisachse, `draggable` erlaubt das
+    /// senkrechte Ziehen mit der Maus. Preislinien gehen nicht in die Auto-Skalierung ein.
+    /// Bei Fehlern (doppelte oder fehlende `id`, Preis keine Zahl) bleibt alles, wie es war.
+    #[wasm_bindgen(js_name = setPriceLines)]
+    pub fn set_price_lines(&mut self, lines_json: &str) -> Result<(), JsValue> {
+        let lines: Vec<kestrel_loom::core::PriceLine> = serde_json::from_str(lines_json)
+            .map_err(|e| JsValue::from_str(&format!("Ungültige Preislinien: {e}")))?;
+        self.state
+            .set_price_lines(lines)
+            .map_err(|e| JsValue::from_str(&e))
+    }
+
+    /// Ändert einzelne Felder einer Preislinie (`patch_json` ist ein Objekt mit den
+    /// Feldern, `null` nimmt `label` weg). Gibt `false`, wenn es die `id` nicht gibt.
+    #[wasm_bindgen(js_name = updatePriceLine)]
+    pub fn update_price_line(&mut self, id: &str, patch_json: &str) -> Result<bool, JsValue> {
+        let patch: serde_json::Value = serde_json::from_str(patch_json)
+            .map_err(|e| JsValue::from_str(&format!("Ungültige Änderung: {e}")))?;
+        self.state
+            .update_price_line(id, &patch)
+            .map_err(|e| JsValue::from_str(&e))
+    }
+
+    /// Entfernt eine Preislinie. Gibt `false`, wenn es die `id` nicht gibt.
+    #[wasm_bindgen(js_name = removePriceLine)]
+    pub fn remove_price_line(&mut self, id: &str) -> bool {
+        self.state.remove_price_line(id)
+    }
+
+    /// Entfernt alle Preislinien.
+    #[wasm_bindgen(js_name = clearPriceLines)]
+    pub fn clear_price_lines(&mut self) {
+        self.state.clear_price_lines();
+    }
+
+    /// Alle Preislinien als JSON-Array, mit den Preisen, auf die sie gezogen wurden.
+    #[wasm_bindgen(js_name = getPriceLines)]
+    pub fn get_price_lines(&self) -> String {
+        serde_json::to_string(&self.state.price_lines).unwrap_or_else(|_| "[]".to_string())
+    }
+
+    /// Holt die Meldungen über gezogene Preislinien ab (`[{ id, price, phase }]`, `phase` ist
+    /// `move` oder `end`) und leert die Liste. Zwei unabgeholte Bewegungen derselben Linie
+    /// sind eine.
+    #[wasm_bindgen(js_name = takePriceLineEvents)]
+    pub fn take_price_line_events(&mut self) -> String {
+        serde_json::to_string(&self.state.take_price_line_events())
+            .unwrap_or_else(|_| "[]".to_string())
+    }
+
     /// Namen aller Indikatoren, die `kestrel-chartkit` kennt, als JSON-Array.
     #[wasm_bindgen(js_name = availableIndicators)]
     pub fn available_indicators() -> String {

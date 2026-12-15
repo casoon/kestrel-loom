@@ -5,7 +5,8 @@ use std::collections::HashMap;
 
 use kestrel_loom::core::{
     Candle, ChartState, EventHandler, IndicatorPane, KeyboardEvent, MagnetMode, MouseButton,
-    MouseEvent, Seconds, Timeframe, DEFAULT_PANE_FRACTION, MAX_PANES_SHARE, PANE_MIN_HEIGHT_PX,
+    MouseEvent, PriceLine, PriceLinePhase, PriceLineStyle, Seconds, Timeframe,
+    DEFAULT_PANE_FRACTION, MAX_PANES_SHARE, PANE_MIN_HEIGHT_PX,
 };
 use kestrel_loom::tools::{ToolKind, ToolNode, TrendLine};
 
@@ -641,4 +642,182 @@ fn separators_exist_between_panes_only_while_they_have_own_height() {
     );
     rig.drag((300.0, SEP_0), (200.0, SEP_0));
     assert!(rig.panes.is_empty());
+}
+
+// ---------------------------------------------------------------------------
+// Preislinien ziehen
+// ---------------------------------------------------------------------------
+
+fn line(id: &str, price: f64, draggable: bool) -> PriceLine {
+    PriceLine {
+        id: id.to_string(),
+        price,
+        color: kestrel_loom::primitives::Color::rgb(255, 0, 0),
+        style: PriceLineStyle::Solid,
+        width: 1.0,
+        label: None,
+        axis_label: true,
+        draggable,
+    }
+}
+
+impl Rig {
+    fn line_y(&self, id: &str) -> f64 {
+        let price = self
+            .state
+            .price_lines
+            .iter()
+            .find(|l| l.id == id)
+            .unwrap()
+            .price;
+        self.state.viewport.price_to_y(price)
+    }
+
+    fn price_of(&self, id: &str) -> f64 {
+        self.state
+            .price_lines
+            .iter()
+            .find(|l| l.id == id)
+            .unwrap()
+            .price
+    }
+}
+
+#[test]
+fn dragging_a_draggable_price_line_moves_it_and_reports_move_and_end() {
+    let mut rig = Rig::new();
+    rig.state
+        .set_price_lines(vec![line("stop", 99.0, true)])
+        .unwrap();
+    let y = rig.line_y("stop");
+    let bars = rig.state.viewport.bars();
+
+    rig.drag((300.0, y), (300.0, y - 60.0));
+
+    assert!(
+        rig.price_of("stop") > 99.0,
+        "nach oben gezogen, also teurer"
+    );
+    assert_eq!(
+        rig.state.viewport.bars(),
+        bars,
+        "der Chart wird nicht verschoben"
+    );
+    let events = rig.state.take_price_line_events();
+    assert_eq!(events.first().map(|e| e.phase), Some(PriceLinePhase::Move));
+    let last = events.last().unwrap();
+    assert_eq!(last.phase, PriceLinePhase::End);
+    assert_eq!(last.id, "stop");
+    assert_eq!(last.price, rig.price_of("stop"));
+    assert!(
+        rig.state.take_price_line_events().is_empty(),
+        "abgeholt ist abgeholt"
+    );
+}
+
+#[test]
+fn the_line_keeps_its_distance_to_the_grab_point() {
+    let mut rig = Rig::new();
+    rig.state
+        .set_price_lines(vec![line("stop", 99.0, true)])
+        .unwrap();
+    let y = rig.line_y("stop");
+    rig.drag((300.0, y + 4.0), (300.0, y + 54.0));
+    assert!((rig.line_y("stop") - (y + 50.0)).abs() < 1.0);
+}
+
+#[test]
+fn a_line_that_is_not_draggable_leaves_the_click_to_the_chart() {
+    let mut rig = Rig::new();
+    rig.state
+        .set_price_lines(vec![line("target", 99.0, false)])
+        .unwrap();
+    let y = rig.line_y("target");
+    let before = rig.state.viewport.bars();
+
+    rig.drag((300.0, y), (200.0, y));
+
+    assert_eq!(rig.price_of("target"), 99.0);
+    assert_ne!(rig.state.viewport.bars(), before, "der Chart wurde gepant");
+    assert!(rig.state.take_price_line_events().is_empty());
+}
+
+#[test]
+fn a_click_without_movement_reports_nothing() {
+    let mut rig = Rig::new();
+    rig.state
+        .set_price_lines(vec![line("stop", 99.0, true)])
+        .unwrap();
+    let y = rig.line_y("stop");
+    rig.click(300.0, y);
+    assert!(rig.state.take_price_line_events().is_empty());
+    assert_eq!(rig.price_of("stop"), 99.0);
+}
+
+#[test]
+fn the_cursor_is_ns_resize_over_a_draggable_line_only() {
+    let mut rig = Rig::new();
+    rig.state
+        .set_price_lines(vec![line("stop", 99.0, true), line("target", 103.0, false)])
+        .unwrap();
+    let (stop, target) = (rig.line_y("stop"), rig.line_y("target"));
+    let cursor = |rig: &Rig, y: f64| rig.handler.cursor_at(300.0, y, &rig.state, &rig.panes);
+    assert_eq!(cursor(&rig, stop + 3.0), Some("ns-resize"));
+    assert_eq!(cursor(&rig, target), None);
+    assert_eq!(cursor(&rig, stop + 30.0), None);
+    // Auf der Preisachse gilt die Achse, nicht die Linie.
+    assert_eq!(
+        rig.handler.cursor_at(780.0, stop, &rig.state, &rig.panes),
+        Some("ns-resize")
+    );
+}
+
+#[test]
+fn a_line_wins_over_a_drawing_under_it_but_an_armed_tool_wins_over_the_line() {
+    let mut rig = Rig::new();
+    rig.state
+        .set_price_lines(vec![line("stop", 99.0, true)])
+        .unwrap();
+    let y = rig.line_y("stop");
+
+    rig.state.arm_tool(Some(ToolKind::HLine));
+    rig.click(300.0, y);
+    assert_eq!(rig.tool_count(), 1, "das bereitliegende Werkzeug setzt");
+    assert!(!rig.state.price_line_dragging());
+
+    // Danach liegt eine Zeichnung auf derselben Höhe: die Linie wird trotzdem gegriffen.
+    rig.mv(300.0, y);
+    rig.down(300.0, y);
+    assert!(rig.state.price_line_dragging());
+    rig.up(300.0, y);
+}
+
+#[test]
+fn the_magnet_snaps_a_dragged_line_to_an_ohlc_level() {
+    let mut rig = Rig::new();
+    rig.state.magnet_mode = MagnetMode::Strong;
+    rig.state
+        .set_price_lines(vec![line("entry", 99.0, true)])
+        .unwrap();
+    let y = rig.line_y("entry");
+    let close_y = rig.state.viewport.price_to_y(102.0);
+    // Ein paar Pixel neben dem Schlusskurs loslassen.
+    rig.drag((300.0, y), (300.0, close_y + 6.0));
+    assert_eq!(rig.price_of("entry"), 102.0);
+}
+
+#[test]
+fn leaving_the_chart_ends_the_drag() {
+    let mut rig = Rig::new();
+    rig.state
+        .set_price_lines(vec![line("stop", 99.0, true)])
+        .unwrap();
+    let y = rig.line_y("stop");
+    rig.mv(300.0, y);
+    rig.down(300.0, y);
+    rig.mv(300.0, y - 30.0);
+    rig.send(MouseEvent::Leave);
+    assert!(!rig.state.price_line_dragging());
+    let events = rig.state.take_price_line_events();
+    assert_eq!(events.last().map(|e| e.phase), Some(PriceLinePhase::End));
 }

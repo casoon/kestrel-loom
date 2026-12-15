@@ -155,6 +155,39 @@ arm(kind | null)  armed()  pendingText()  commitText(text)  cancelText()`}
 <ApiEntry
   kind="group"
   lang="js"
+  name="markers"
+  signature={`set(markers)  clear()  get()  at(x, y)
+marker: { time, position, shape, color, text?, id? }`}
+>
+  Arrows and dots on bars, drawn over the candles. `position` is `above` (over the high), `below`
+  (under the low) or `at` (on the close); `shape` is `arrowUp`, `arrowDown`, `circle` or `square`;
+  `color` is a hex value (`#rrggbb[aa]`); `time` is in Unix seconds and the marker sits on the bar
+  containing it. Markers are about 10 px at any zoom, optional `text` stands next to them, and
+  markers on the same bar and side stack. A time outside the data or in a trading pause draws
+  nothing. `set` replaces all markers and throws on an invalid entry, keeping the old ones.
+  `at(x, y)` returns the markers under a point in chart pixels, for tooltips.
+</ApiEntry>
+
+<ApiEntry
+  kind="group"
+  lang="js"
+  name="priceLines"
+  signature={`set(lines)  update(id, partial)  remove(id)  clear()  get()
+line: { id, price, color, style?, width?, label?, axisLabel?, draggable? }`}
+>
+  Horizontal lines on a price. `style` is `solid` (default), `dashed` or `dotted`; `label` is
+  drawn at the left over the line; `axisLabel` (default `true`) draws a box with the price on the
+  price axis; `draggable` lets the user drag the line vertically (cursor `ns-resize`; the magnet
+  applies). `update` merges the given fields (`label: null` removes the label) and returns
+  `false` for an unknown id; `remove` does too. `set` throws on a missing or repeated `id` or a
+  non-finite price and keeps the old lines. Price lines are not part of auto-scale; a line outside
+  the visible range is not drawn. Neither markers nor price lines are part of undo or of
+  `state.export()`.
+</ApiEntry>
+
+<ApiEntry
+  kind="group"
+  lang="js"
   name="scene · compare · state"
   signature={`scene.set(scene)  scene.clear()
 compare.add(symbol, candles, color)  compare.remove(symbol)  compare.all()
@@ -189,6 +222,18 @@ cb(tools)`}
   anchor or a drawing dragged, deleted, `undo`, `redo`, `clear`, or created through the
   `tools.*` creators. Use it to save drawings without polling. Selecting, arming and a click
   without moving do not call it, and a drag calls it once, when it ends.
+</ApiEntry>
+
+<ApiEntry
+  kind="method"
+  lang="js"
+  name="onPriceLineDrag"
+  signature={`onPriceLineDrag(cb) → unsubscribe
+cb({ id, price, phase })`}
+>
+  Calls `cb` while a draggable price line is dragged: `phase` is `'move'` as it moves and `'end'`
+  when the mouse is released (or leaves the chart), with the line's new `price`. A click without
+  moving calls nothing. `priceLines.get()` returns the same prices.
 </ApiEntry>
 
 <ApiEntry

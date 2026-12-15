@@ -72,6 +72,15 @@ impl BarIndex {
         self.times.binary_search(&time).ok()
     }
 
+    /// Index der Bar, die `time` enthält: die letzte Bar mit `time >= bar.time`,
+    /// solange `time` vor ihrem Ende (Beginn + Bar-Dauer) liegt. Vor der ersten Bar,
+    /// hinter der letzten und in einer Handelspause gibt es keine.
+    pub fn containing_index(&self, time: Seconds) -> Option<usize> {
+        let pos = self.times.partition_point(|&t| t <= time);
+        let index = pos.checked_sub(1)?;
+        (time.get() < self.times[index].get() + self.bar_duration_secs).then_some(index)
+    }
+
     /// Zeitstempel eines Index — O(1).
     pub fn index_to_time(&self, index: usize) -> Option<Seconds> {
         self.times.get(index).copied()

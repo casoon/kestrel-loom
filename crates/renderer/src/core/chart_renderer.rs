@@ -632,6 +632,7 @@ pub fn render_chart(state: &mut ChartState, extras: &RenderExtras, renderer: &mu
     }
 
     render_compare_symbols(compare_symbols, state, renderer, main_height);
+    super::annotations::render_markers(state, renderer);
     renderer.clear_clip();
 
     // Draw drawing tools
@@ -649,6 +650,7 @@ pub fn render_chart(state: &mut ChartState, extras: &RenderExtras, renderer: &mu
     renderer.set_clip(0.0, 0.0, state.viewport.plot_width(), main_height);
     render_selected_tool_highlights(state, renderer);
     super::tool_interaction::render_tool_preview(state, renderer);
+    super::annotations::render_price_lines(state, renderer);
     renderer.clear_clip();
 
     render_last_price_line(state, main_height, renderer);
@@ -681,6 +683,7 @@ pub fn render_chart(state: &mut ChartState, extras: &RenderExtras, renderer: &mu
     render_axes(state, indicator_panes, renderer);
     // Die Marken liegen über den deckenden Achsenspalten, daher erst nach den Achsen.
     render_last_price_label(state, main_height, renderer);
+    super::annotations::render_price_line_labels(state, main_height, renderer);
     render_crosshair_labels(state, indicator_panes, main_height, renderer);
 
     if state.options.show_scrollbar {
@@ -1399,7 +1402,7 @@ fn overlay_price_extent(
 
 /// Preismarken der Achse und ihre Nachkommastellen — von Achse, Gitter-Beschriftung
 /// und Fadenkreuz-Marke gemeinsam genutzt, damit alle Zahlen gleich aussehen.
-fn price_axis_ticks(vp: &crate::core::viewport::Viewport) -> (Vec<f64>, usize) {
+pub(crate) fn price_axis_ticks(vp: &crate::core::viewport::Viewport) -> (Vec<f64>, usize) {
     let (min, max) = (vp.price.min, vp.price.max);
     if vp.log_scale {
         let step = ticks::nice_step(max - min, TARGET_INTERVALS);
@@ -1422,7 +1425,7 @@ fn contrast_text(fill: Color) -> Color {
 
 /// Marke an der Preisachse: gefüllter Kasten mit Wert, vertikal auf `y` zentriert und in
 /// `[top, bottom]` gehalten.
-fn draw_price_tag(
+pub(crate) fn draw_price_tag(
     renderer: &mut dyn Renderer,
     width: f64,
     y: f64,

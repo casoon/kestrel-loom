@@ -466,6 +466,20 @@ impl Renderer for Canvas2DRenderer {
         Canvas2DRenderer::draw_area(self, points, baseline_y, fill, stroke, width)
     }
 
+    fn fill_polygon(&mut self, points: &[(f64, f64)], color: Color) {
+        let Some((first, rest)) = points.split_first() else {
+            return;
+        };
+        self.set_fill_color(color);
+        self.ctx.begin_path();
+        self.ctx.move_to(first.0, first.1);
+        for &(x, y) in rest {
+            self.ctx.line_to(x, y);
+        }
+        self.ctx.close_path();
+        self.ctx.fill();
+    }
+
     fn draw_horizontal_line(&mut self, y: f64, left: f64, right: f64, color: &Color, width: f64) {
         Canvas2DRenderer::draw_horizontal_line(self, y, left, right, color, width)
     }
