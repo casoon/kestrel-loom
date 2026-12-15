@@ -13,7 +13,7 @@ export default defineConfig({
       description:
         'Interactive trading-chart renderer: Rust → WebAssembly → Canvas 2D, with the indicator math of kestrel-chartkit.',
       repo: 'casoon/kestrel-loom',
-      version: '0.1.0',
+      version: '0.2.0',
       license: 'BUSL-1.1',
       // Not published to crates.io or npm: there is no registry or docs.rs page to link.
       packages: [],
