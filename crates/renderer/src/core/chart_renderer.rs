@@ -1881,14 +1881,14 @@ mod tests {
         let mut state = ChartState::new(800, 400, Timeframe::M5);
         let candles: Vec<Candle> = (0..40)
             .map(|i| {
-                let c = 2081.321_311_51 + i as f64 * 0.137_77;
+                let c = 2_081.321_311_51 + i as f64 * 0.137_77;
                 Candle::new(Seconds(1_000 + i * 300), c, c + 1.0, c - 1.0, c, 10.0)
             })
             .collect();
         state.set_candles(candles);
         assert_eq!(state.data_decimals(), ticks::MAX_DECIMALS);
         let decimals = price_label_decimals(&state);
-        let text = ticks::format_price(2081.321_311_51, decimals, None);
+        let text = ticks::format_price(2_081.321_311_51, decimals, None);
         assert!(
             text.len() <= PRICE_TAG_CHARS,
             "{text} passt nicht in die Achse"
