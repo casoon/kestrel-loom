@@ -2102,3 +2102,93 @@ fn removing_the_strip_restores_the_full_price_chart() {
     frame(&mut state, &RenderExtras::default());
     assert_eq!(state.viewport.pane_inset, 0.0);
 }
+
+// --- Höherer Zeitrahmen ---
+
+fn htf_overlay(style: &str, levels: &str) -> kestrel_loom::core::HtfOverlay {
+    serde_json::from_str(&format!(
+        r#"{{ "timeframe": "1h", "style": "{style}", "levels": {levels} }}"#
+    ))
+    .unwrap()
+}
+
+#[test]
+fn htf_boxes_sit_above_the_regime_bands_and_behind_the_candles() {
+    let mut state = fitted(60);
+    let band = regime_band(&state, 0, 59, "range");
+    state.set_regime(vec![band]).unwrap();
+    let before = frame(&mut state, &RenderExtras::default());
+    state.set_htf(Some(htf_overlay("boxes", "[]"))).unwrap();
+    let after = frame(&mut state, &RenderExtras::default());
+
+    assert_golden("htf_boxes", added_lines(&before, &after));
+
+    let first_candle = after.iter().position(is_candle).expect("Kerzen");
+    let band_at = after
+        .iter()
+        .position(|c| matches!(c, RenderCommand::Rect { height, .. } if *height == 400.0))
+        .expect("Band");
+    let htf_rects: Vec<usize> = after
+        .iter()
+        .enumerate()
+        .filter(|(i, c)| {
+            *i > band_at && *i < first_candle && matches!(c, RenderCommand::Rect { .. })
+        })
+        .map(|(i, _)| i)
+        .collect();
+    // 60 Fünf-Minuten-Bars liegen in sechs Stundenabschnitten (die Kerzen beginnen mitten
+    // in einer Stunde): je Abschnitt Spanne und Körper.
+    assert!(htf_rects.len() >= 12, "{}", htf_rects.len());
+}
+
+#[test]
+fn htf_levels_run_from_the_current_bucket_to_the_right_edge() {
+    let mut state = fitted(60);
+    let before = frame(&mut state, &RenderExtras::default());
+    state
+        .set_htf(Some(htf_overlay(
+            "outline",
+            r#"["prevHigh", "prevLow", "open"]"#,
+        )))
+        .unwrap();
+    let after = frame(&mut state, &RenderExtras::default());
+    assert_golden("htf_outline_and_levels", added_lines(&before, &after));
+
+    let texts: Vec<&str> = after
+        .iter()
+        .filter_map(|c| match c {
+            RenderCommand::Text { text, .. } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    for label in ["P1h H", "P1h L", "1h open"] {
+        assert!(texts.contains(&label), "{label} fehlt: {texts:?}");
+    }
+}
+
+#[test]
+fn a_linked_crosshair_is_a_vertical_line_without_labels() {
+    let mut state = fitted(60);
+    let before = frame(&mut state, &RenderExtras::default());
+    let time = state.candles()[20].time;
+    state.set_crosshair_time(Some(time));
+    let after = frame(&mut state, &RenderExtras::default());
+    assert_golden("crosshair_foreign_time", added_lines(&before, &after));
+    let x = state.viewport.bar_to_x(20.0);
+    assert!(after.iter().any(|c| matches!(
+        c,
+        RenderCommand::Line { x1, x2, .. } if x1 == x2 && (*x1 - x).abs() < 1e-9
+    )));
+    let texts = |frame: &[RenderCommand]| {
+        frame
+            .iter()
+            .filter(|c| matches!(c, RenderCommand::Text { .. }))
+            .count()
+    };
+    assert_eq!(texts(&before), texts(&after), "weder Preis- noch Zeitmarke");
+
+    // Ein eigenes Fadenkreuz hat Vorrang; ohne Zeit verschwindet die Linie.
+    state.set_crosshair_time(None);
+    let cleared = frame(&mut state, &RenderExtras::default());
+    assert_eq!(format_frame(&before), format_frame(&cleared));
+}

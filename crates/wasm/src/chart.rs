@@ -1543,6 +1543,66 @@ impl WasmChart {
             .map_or_else(|| "null".to_string(), |value| value.to_string())
     }
 
+    // ========== Höherer Zeitrahmen ==========
+
+    /// Setzt die Überlagerung eines höheren Zeitrahmens. JSON `{ timeframe, style?,
+    /// levels?, color? }`: `timeframe` (`"1h"`, `"4h"`, `"1d"`, `"1w"`, `"1M"` …) muss höher
+    /// sein als der des Charts; `style` `boxes` (Standard) oder `outline`; `levels` eine
+    /// Auswahl aus `prevHigh`, `prevLow`, `prevClose`, `open` (waagrechte Marken ab dem
+    /// laufenden Abschnitt); `color` ein Hexwert für alles. Die Abschnitte entstehen aus den
+    /// Kerzen des Charts, nach der Zeitzone des Charts; der laufende ist unvollständig und
+    /// wächst mit neuen Bars mit. Bei Fehlern bleibt alles, wie es war.
+    #[wasm_bindgen(js_name = setHtf)]
+    pub fn set_htf(&mut self, htf_json: &str) -> Result<(), JsValue> {
+        let overlay: kestrel_loom::core::HtfOverlay = serde_json::from_str(htf_json)
+            .map_err(|e| JsValue::from_str(&format!("Ungültiger höherer Zeitrahmen: {e}")))?;
+        self.state
+            .set_htf(Some(overlay))
+            .map_err(|e| JsValue::from_str(&e))
+    }
+
+    /// Entfernt die Überlagerung des höheren Zeitrahmens.
+    #[wasm_bindgen(js_name = clearHtf)]
+    pub fn clear_htf(&mut self) {
+        let _ = self.state.set_htf(None);
+    }
+
+    /// Die Überlagerung als JSON oder `null`.
+    #[wasm_bindgen(js_name = getHtf)]
+    pub fn get_htf(&self) -> String {
+        serde_json::to_string(&self.state.htf()).unwrap_or_else(|_| "null".to_string())
+    }
+
+    // ========== Verknüpfte Charts ==========
+
+    /// Zeigt das Fadenkreuz eines verknüpften Charts: eine senkrechte Linie auf der Bar, die
+    /// `time` (Sekunden) enthält, ohne Preis- und Zeitmarke. Ohne Zeit (`undefined`) ist
+    /// sie weg. Ein eigenes, sichtbares Fadenkreuz hat Vorrang.
+    #[wasm_bindgen(js_name = setCrosshairTime)]
+    pub fn set_crosshair_time(&mut self, time: Option<i64>) {
+        self.state.set_crosshair_time(time.map(Seconds));
+    }
+
+    /// Das sichtbare Zeitfenster als `[Beginn, Ende]` in Sekunden — billig genug für jeden
+    /// Frame, anders als `getViewportInfo`.
+    #[wasm_bindgen(js_name = getVisibleTimeRange)]
+    pub fn get_visible_time_range(&self) -> Vec<i64> {
+        let range = self.state.viewport.time_range();
+        vec![range.start.0, range.end.0]
+    }
+
+    /// Setzt das sichtbare Zeitfenster (Sekunden); die Preisachse folgt beim Zeichnen.
+    #[wasm_bindgen(js_name = setVisibleTimeRange)]
+    pub fn set_visible_time_range(&mut self, start: i64, end: i64) {
+        self.state
+            .viewport
+            .set_time_range(kestrel_loom::core::TimeRange {
+                start: Seconds(start),
+                end: Seconds(end),
+            });
+        self.state.mark_dirty();
+    }
+
     /// Ersetzt alle Preislinien. JSON-Array aus `{ id, price, color, style?, width?, label?,
     /// axisLabel?, draggable? }`: `style` ist `solid` (Standard), `dashed` oder `dotted`,
     /// `axisLabel` (Standard `true`) die Marke an der Preisachse, `draggable` erlaubt das

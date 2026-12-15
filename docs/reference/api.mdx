@@ -235,6 +235,29 @@ strip: { values: [{ time, value }], min, max, colors?, height? }`}
 <ApiEntry
   kind="group"
   lang="js"
+  name="htf"
+  signature={`set(options)  clear()  get()
+options: { timeframe, style?, levels?, color? }`}
+>
+  The candles of a higher timeframe over the chart. `timeframe` (`1h`, `4h`, `1d`, `1w`, `1M`, …)
+  must be higher than the chart's, otherwise `set` throws and keeps what was there; switching
+  `view.timeframe` to one that is no longer higher removes the overlay. The chart aggregates the
+  buckets itself from its own candles: days start at midnight of `view.timezone`, weeks on Monday
+  (like the week step of the time axis), months on the 1st; the last bucket is partial and grows
+  with every new bar, and during a replay it sees only the visible bars. `style` is `boxes`
+  (default: a translucent box from high to low with a stronger body from open to close) or
+  `outline`, colored by direction from the palette. `levels` is any of `prevHigh`, `prevLow`,
+  `prevClose` (of the previous bucket) and `open` (of the current one): horizontal lines from the
+  start of the current bucket to the right edge, labelled `PDH`, `PDL`, `PDC` and `D open` (`W`
+  for weeks, `M` for months; other timeframes read `P4h H`, `4h open`). `color` is a hex value
+  that replaces the direction colors and the text color. The overlay sits above regime bands and
+  behind the candles, is part of snapshots (`htf`), and is not part of undo or of
+  `state.export()`. See [Multiple timeframes](../../guides/multi-timeframe/).
+</ApiEntry>
+
+<ApiEntry
+  kind="group"
+  lang="js"
   name="priceLines"
   signature={`set(lines)  update(id, partial)  remove(id)  clear()  get()
 line: { id, price, color, style?, width?, label?, axisLabel?, draggable? }`}
@@ -282,7 +305,7 @@ snapshot.svg(spec, { width = 800, height = 450, wasm }) → Promise<string>`}
   Chart images without a canvas. `chart.snapshot.svg()` renders the chart as it is now — size,
   range, theme, indicators, drawings, markers, price lines, regime bands and the score strip — to a standalone SVG string.
   The module-level `snapshot.svg` builds a chart from a JSON description (`candles`, `timeframe`,
-  `theme`, `palette`, `candleStyle`, `indicators`, `markers`, `priceLines`, `regime`, `scoreStrip`, `tools`, `visible`, …)
+  `theme`, `palette`, `candleStyle`, `indicators`, `markers`, `priceLines`, `regime`, `scoreStrip`, `htf`, `tools`, `visible`, …)
   and needs no chart instance, so it runs in Node and Workers; `wasm` is passed to the module
   loader there. It rejects on an invalid description. The façade equivalents are `snapshotSvg()`
   and the free function `renderSvg(specJson, width, height)`. Format and PNG conversion:
@@ -426,6 +449,25 @@ cb({ active, playing, index, time, total })`}
   Calls `cb` with `replay.state()` after every start, step, back and stop, when playing starts or
   pauses (including the automatic pause at the end of the series), and when new data ends the
   replay.
+</ApiEntry>
+
+<ApiEntry
+  kind="method"
+  lang="js"
+  name="link"
+  signature={`link(group, { range = false } = {}) → unlink
+link(null)`}
+>
+  Links this chart to every other chart of the same `group` name. They share the **crosshair
+  time**: moving over one draws a vertical line at the same time on the others (no price or time
+  box; a chart's own crosshair wins). With `{ range: true }` they also share the **visible time
+  range**: panning or zooming one moves the others that have `range: true` to the same time span.
+  Everything is mapped by time, not by bar index, so a 15-minute chart links with a 4-hour chart
+  or another instrument. A chart that joins takes over the group's range. A change a linked chart
+  applied is not reported back, and a chart only redraws when its own picture changes.
+  `link(null)` (or the returned function, or `destroy()`) leaves the group. The façade methods
+  behind it are `setCrosshairTime(time?)`, `getVisibleTimeRange()` and
+  `setVisibleTimeRange(start, end)`. See [Multiple timeframes](../../guides/multi-timeframe/).
 </ApiEntry>
 
 <ApiEntry

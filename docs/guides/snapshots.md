@@ -52,6 +52,7 @@ JSON, `camelCase`. Only `candles` is required.
 | `priceLines` | as `priceLines.set` (`draggable` is accepted and ignored) |
 | `regime` | as `regime.set` |
 | `scoreStrip` | as `scoreStrip.set` |
+| `htf` | as `htf.set`; the timeframe must be higher than `timeframe` |
 | `tools` | drawings, see below |
 | `visible` | `{ from?, to? }` in seconds, or `{ lastBars }`; default fits all candles |
 

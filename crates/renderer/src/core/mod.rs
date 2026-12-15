@@ -18,6 +18,7 @@ mod explain;
 pub mod footprint;
 mod generator;
 pub mod heikin_ashi;
+mod htf;
 
 mod invalidation;
 pub mod overlay;
@@ -63,6 +64,7 @@ pub use footprint::{FootprintCandle, FootprintConfig, FootprintLevel, FootprintR
 pub use generator::{
     CandleGenerator, GeneratorConfig, MarketType, Scenario, Trend, VolatilityRegime,
 };
+pub use htf::{bucket_start, htf_bars, htf_tail, HtfBar, HtfLevel, HtfOverlay, HtfStyle};
 pub use indicators::{
     catalog as indicator_catalog, line_kind_for, placement_for, CatalogEntry, CatalogParam,
     IndicatorLine, IndicatorPlacement, IndicatorSeries, LineKind,

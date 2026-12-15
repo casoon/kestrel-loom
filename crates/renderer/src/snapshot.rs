@@ -27,8 +27,8 @@ use serde::Deserialize;
 
 use crate::core::{
     next_pane_id, normalize_pane_heights, render_chart, update_indicator_panes, Candle, ChartState,
-    IndicatorPane, Marker, Palette, PriceLine, RegimeBand, RenderExtras, ScoreStrip, Seconds,
-    TimeRange, Timeframe, DEFAULT_PANE_FRACTION,
+    HtfOverlay, IndicatorPane, Marker, Palette, PriceLine, RegimeBand, RenderExtras, ScoreStrip,
+    Seconds, TimeRange, Timeframe, DEFAULT_PANE_FRACTION,
 };
 use crate::primitives::CandleStyle;
 use crate::rendering::SvgRenderer;
@@ -87,6 +87,9 @@ pub struct SnapshotSpec {
     /// colors?, height? }`.
     #[serde(default)]
     pub score_strip: Option<ScoreStrip>,
+    /// Höherer Zeitrahmen: `{ timeframe, style?, levels?, color? }`.
+    #[serde(default)]
+    pub htf: Option<HtfOverlay>,
     /// Zeichnungen; Zeit in Sekunden.
     #[serde(default)]
     pub tools: Vec<ToolSpec>,
@@ -263,6 +266,7 @@ impl SnapshotScene {
         state.set_markers(spec.markers.clone());
         state.set_price_lines(spec.price_lines.clone())?;
         state.set_regime(spec.regime.clone())?;
+        state.set_htf(spec.htf.clone())?;
         state.set_score_strip(spec.score_strip.clone())?;
 
         Ok(Self {
