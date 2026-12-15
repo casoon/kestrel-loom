@@ -282,7 +282,7 @@ pub fn describe_chart(
 
     // Indikatoren an der letzten sichtbaren Bar.
     let mut indicators: Vec<String> = Vec::new();
-    for pane in panes {
+    for pane in panes.iter().filter(|pane| pane.is_visible()) {
         let lines = pane.values_at(state, panes, last.time);
         let shown: Vec<String> = lines
             .iter()
@@ -384,7 +384,7 @@ pub fn data_table(
     .map(|s| s.to_string())
     .collect();
     // Eine Spalte je Linie; die Reihenfolge der Linien ist je Indikator fest.
-    for pane in panes {
+    for pane in panes.iter().filter(|pane| pane.is_visible()) {
         let label = indicator_label(pane);
         let lines: Vec<&'static str> = pane.series.lines().map(|l| l.label).collect();
         for line in &lines {
@@ -407,7 +407,7 @@ pub fn data_table(
                 price(state, c.c, lang),
                 localize(trim_volume(c.v), lang),
             ];
-            for pane in panes {
+            for pane in panes.iter().filter(|pane| pane.is_visible()) {
                 for line in pane.values_at(state, panes, c.time) {
                     row.push(match line.value {
                         Some(v) => indicator_value(state, pane, v, lang),

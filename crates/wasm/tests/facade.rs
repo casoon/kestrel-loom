@@ -1360,3 +1360,105 @@ fn the_visible_time_range_is_read_and_set() {
         vec![T0 + 20 * 300, T0 + 60 * 300]
     );
 }
+
+// --- Indikatoren: ausblenden, Reihenfolge, stabile Farben ----------------------------
+
+fn indicator_lines(chart: &mut WasmChart) -> Vec<serde_json::Value> {
+    serde_json::from_str::<serde_json::Value>(&chart.get_indicator_lines())
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .clone()
+}
+
+#[wasm_bindgen_test]
+fn an_overlay_keeps_its_colour_when_an_earlier_one_is_removed() {
+    let mut chart = chart_with_data(80);
+    chart.add_indicator_pane("sma", "{\"period\": 5}").unwrap();
+    chart.add_indicator_pane("sma", "{\"period\": 10}").unwrap();
+    chart.add_indicator_pane("sma", "{\"period\": 20}").unwrap();
+    let before = indicator_lines(&mut chart);
+    let colour = |l: &serde_json::Value| l["lines"][0]["color"].to_string();
+    assert!(chart.remove_pane("pane-sma"));
+    let after = indicator_lines(&mut chart);
+    assert_eq!(colour(&after[0]), colour(&before[1]));
+    assert_eq!(colour(&after[1]), colour(&before[2]));
+    // Ersetzen unter derselben ID (Parameteränderung) behält die Farbe.
+    chart
+        .add_indicator_instance("sma", "{\"period\": 11}", "pane-sma-2")
+        .unwrap();
+    assert_eq!(colour(&indicator_lines(&mut chart)[0]), colour(&before[1]));
+}
+
+#[wasm_bindgen_test]
+fn a_hidden_instance_is_left_out_but_stays_listed() {
+    let mut chart = chart_with_data(80);
+    chart.add_indicator_pane("ema", "{\"period\": 5}").unwrap();
+    chart.add_indicator_pane("rsi", "{}").unwrap();
+    assert!(chart.set_indicator_visible("pane-ema", false));
+    assert!(chart.set_indicator_visible("pane-rsi", false));
+    assert!(!chart.set_indicator_visible("gibt-es-nicht", false));
+
+    let lines = indicator_lines(&mut chart);
+    assert_eq!(lines.len(), 2);
+    assert!(lines.iter().all(|l| l["visible"] == false));
+    assert_eq!(layout_ids(&chart), ["main"], "das Pane ist eingeklappt");
+    assert_eq!(
+        values(&mut chart, None)["indicators"],
+        serde_json::json!([])
+    );
+    let text = chart.get_description("en", None, false).unwrap();
+    assert!(!text.contains("EMA") && !text.contains("RSI"), "{text}");
+
+    assert!(chart.set_indicator_visible("pane-rsi", true));
+    assert_eq!(layout_ids(&chart), ["main", "pane-rsi"]);
+    let v = values(&mut chart, None);
+    assert_eq!(v["indicators"].as_array().unwrap().len(), 1);
+    // Sie hat weitergerechnet: der Wert ist sofort da.
+    assert!(v["indicators"][0]["values"][0]["value"].is_number());
+}
+
+#[wasm_bindgen_test]
+fn move_changes_the_order_of_lines_and_panes() {
+    let mut chart = chart_with_data(80);
+    chart.add_indicator_pane("rsi", "{}").unwrap();
+    chart.add_indicator_pane("macd", "{}").unwrap();
+    chart.add_indicator_pane("ema", "{}").unwrap();
+    assert_eq!(layout_ids(&chart), ["main", "pane-rsi", "pane-macd"]);
+    assert!(chart.move_indicator("pane-macd", 0));
+    assert_eq!(layout_ids(&chart), ["main", "pane-macd", "pane-rsi"]);
+    let ids: Vec<String> = indicator_lines(&mut chart)
+        .iter()
+        .map(|l| l["id"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(ids, ["pane-macd", "pane-rsi", "pane-ema"]);
+    assert!(chart.move_indicator("pane-macd", 99), "zu groß = ans Ende");
+    assert_eq!(layout_ids(&chart), ["main", "pane-rsi", "pane-macd"]);
+    assert!(!chart.move_indicator("nope", 0));
+}
+
+#[wasm_bindgen_test]
+fn visibility_and_order_survive_export_and_import() {
+    let mut chart = chart_with_data(80);
+    chart.add_indicator_pane("sma", "{\"period\": 5}").unwrap();
+    chart.add_indicator_pane("sma", "{\"period\": 10}").unwrap();
+    chart.set_indicator_visible("pane-sma", false);
+    chart.move_indicator("pane-sma", 1);
+    let colours: Vec<String> = indicator_lines(&mut chart)
+        .iter()
+        .map(|l| l["lines"][0]["color"].to_string())
+        .collect();
+    let state = chart.export_state().unwrap();
+
+    let mut fresh = chart_with_data(80);
+    fresh.import_state(&state).unwrap();
+    let lines = indicator_lines(&mut fresh);
+    assert_eq!(lines[0]["id"], "pane-sma-2");
+    assert_eq!(lines[1]["id"], "pane-sma");
+    assert_eq!(lines[1]["visible"], false);
+    let again: Vec<String> = lines
+        .iter()
+        .map(|l| l["lines"][0]["color"].to_string())
+        .collect();
+    assert_eq!(again, colours);
+}

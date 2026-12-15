@@ -114,6 +114,16 @@ struct IndicatorState {
     params: BTreeMap<String, f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     height: Option<f64>,
+    /// Ausgeblendet; fehlt das Feld, ist der Indikator sichtbar (ältere Zustände).
+    #[serde(default, skip_serializing_if = "is_false")]
+    hidden: bool,
+    /// Fester Farbplatz eines Overlays; fehlt er, wird der niedrigste freie vergeben.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    color_slot: Option<usize>,
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 fn hex(color: Color) -> String {
@@ -229,6 +239,9 @@ pub fn export(
                         .map(|(k, v)| (k.clone(), *v))
                         .collect(),
                     height: Some(p.height_fraction),
+                    hidden: p.hidden,
+                    color_slot: (p.placement() == crate::core::IndicatorPlacement::Overlay)
+                        .then(|| crate::core::color_slot_of(panes, p)),
                 })
                 .collect(),
         ),
@@ -437,12 +450,19 @@ fn build_panes(list: &[IndicatorState]) -> Result<Vec<IndicatorPane>, String> {
         }
         let params: HashMap<String, f64> =
             item.params.iter().map(|(k, v)| (k.clone(), *v)).collect();
-        panes.push(IndicatorPane::new(
+        let mut pane = IndicatorPane::new(
             id,
             &item.name,
             params,
             item.height.unwrap_or(DEFAULT_PANE_FRACTION),
-        )?);
+        )?;
+        pane.hidden = item.hidden;
+        pane.color_slot = item.color_slot;
+        // Ohne gespeicherten Platz (ältere Zustände) gilt der niedrigste freie.
+        if pane.color_slot.is_none() {
+            crate::core::assign_color_slot(&panes, &mut pane);
+        }
+        panes.push(pane);
     }
     normalize_pane_heights(&mut panes);
     Ok(panes)
@@ -478,8 +498,14 @@ const VIEW_KEYS: &[(&str, &str)] = &[
     ("timezone", "z"),
     ("artifacts", "a"),
 ];
-const INDICATOR_KEYS: &[(&str, &str)] =
-    &[("id", "i"), ("name", "n"), ("params", "p"), ("height", "h")];
+const INDICATOR_KEYS: &[(&str, &str)] = &[
+    ("id", "i"),
+    ("name", "n"),
+    ("params", "p"),
+    ("height", "h"),
+    ("hidden", "x"),
+    ("colorSlot", "c"),
+];
 
 fn rename(value: &mut Value, table: &[(&str, &str)], shorten: bool) {
     let Some(object) = value.as_object_mut() else {
@@ -696,6 +722,44 @@ mod tests {
         assert_eq!(fresh.price_lines.len(), 1);
         assert_eq!(fresh.tool_manager.count(), 1);
         assert_eq!(fresh.options.bullish_color, state.options.bullish_color);
+    }
+
+    #[test]
+    fn hidden_state_colour_slot_and_order_roundtrip() {
+        let (state, mut panes, embedder) = configured();
+        // Zwei Overlays; das erste (Platz 0) wird entfernt, das zweite behält Platz 1.
+        let mut a = IndicatorPane::new("sma-a", "sma", HashMap::new(), 0.2).unwrap();
+        crate::core::assign_color_slot(&panes, &mut a);
+        panes.push(a);
+        let mut b = IndicatorPane::new("sma-b", "sma", HashMap::new(), 0.2).unwrap();
+        crate::core::assign_color_slot(&panes, &mut b);
+        b.hidden = true;
+        panes.push(b);
+        panes.swap(2, 3);
+        let json = export(&state, &panes, embedder).unwrap();
+        assert!(json.contains("\"hidden\":true"));
+
+        let (mut fresh, mut fresh_panes, mut fresh_embedder) = chart();
+        import(&mut fresh, &mut fresh_panes, &mut fresh_embedder, &json).unwrap();
+        let ids: Vec<&str> = fresh_panes.iter().map(|p| p.pane_id.as_str()).collect();
+        assert_eq!(ids, ["ema-fast", "pane-rsi", "sma-b", "sma-a"]);
+        assert!(fresh_panes[2].hidden && !fresh_panes[3].hidden);
+        assert!(!fresh_panes[2].has_own_pane());
+        assert_eq!(
+            crate::core::color_slot_of(&fresh_panes, &fresh_panes[2]),
+            crate::core::color_slot_of(&panes, &panes[2]),
+        );
+        assert_eq!(export(&fresh, &fresh_panes, fresh_embedder).unwrap(), json);
+    }
+
+    #[test]
+    fn states_without_visibility_import_as_visible() {
+        let (mut state, mut panes, mut embedder) = chart();
+        let json = r#"{"v":2,"indicators":[{"name":"ema"},{"name":"sma"}]}"#;
+        import(&mut state, &mut panes, &mut embedder, json).unwrap();
+        assert!(panes.iter().all(|p| !p.hidden));
+        assert_eq!(crate::core::color_slot_of(&panes, &panes[0]), 0);
+        assert_eq!(crate::core::color_slot_of(&panes, &panes[1]), 1);
     }
 
     #[test]

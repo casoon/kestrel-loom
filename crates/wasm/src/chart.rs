@@ -14,8 +14,8 @@ use kestrel_loom::core::{
 
 use crate::canvas2d::Canvas2DRenderer;
 use kestrel_loom::core::{
-    next_pane_id, normalize_pane_heights, pane_height_total, render_chart, update_indicator_panes,
-    CompareSymbol, IndicatorPane, RenderExtras, DEFAULT_PANE_FRACTION,
+    assign_color_slot, next_pane_id, normalize_pane_heights, pane_height_total, render_chart,
+    update_indicator_panes, CompareSymbol, IndicatorPane, RenderExtras, DEFAULT_PANE_FRACTION,
 };
 
 /// Main WASM Chart instance that can be controlled from JavaScript
@@ -1321,8 +1321,12 @@ impl WasmChart {
         {
             // Geänderte Parameter heißen: neue Instanz. Ein inkrementeller Zustand
             // darf nicht mit halb alten Parametern weiterlaufen.
-            *pane = IndicatorPane::new(id, indicator_id, params, pane.height_fraction)
+            let mut fresh = IndicatorPane::new(id, indicator_id, params, pane.height_fraction)
                 .map_err(|e| JsValue::from_str(&e))?;
+            // Sichtbarkeit und Farbplatz gehören zur Instanz, nicht zu den Parametern.
+            fresh.hidden = pane.hidden;
+            fresh.color_slot = pane.color_slot;
+            *pane = fresh;
             self.state.mark_dirty();
             return Ok(id.to_string());
         }
@@ -1332,8 +1336,10 @@ impl WasmChart {
         } else {
             id.to_string()
         };
-        let pane = IndicatorPane::new(pane_id.clone(), indicator_id, params, DEFAULT_PANE_FRACTION)
-            .map_err(|e| JsValue::from_str(&e))?;
+        let mut pane =
+            IndicatorPane::new(pane_id.clone(), indicator_id, params, DEFAULT_PANE_FRACTION)
+                .map_err(|e| JsValue::from_str(&e))?;
+        assign_color_slot(&self.indicator_panes, &mut pane);
         self.indicator_panes.push(pane);
         self.normalize_indicator_panes();
         self.state.mark_dirty();
@@ -1699,6 +1705,44 @@ impl WasmChart {
         changed
     }
 
+    /// Blendet eine Indikator-Instanz aus oder ein. Ausgeblendet wird sie nicht gezeichnet,
+    /// belegt keine Höhe, zählt nicht für die Autoskalierung und fehlt in den Werten und der
+    /// Beschreibung; ihre Werte rechnen weiter. Gibt `false` zurück, wenn es die ID nicht gibt.
+    #[wasm_bindgen(js_name = setIndicatorVisible)]
+    pub fn set_indicator_visible(&mut self, pane_id: &str, visible: bool) -> bool {
+        let Some(pane) = self
+            .indicator_panes
+            .iter_mut()
+            .find(|pane| pane.pane_id == pane_id)
+        else {
+            return false;
+        };
+        pane.hidden = !visible;
+        self.normalize_indicator_panes();
+        self.state.mark_dirty();
+        true
+    }
+
+    /// Verschiebt eine Instanz an die Stelle `to_index` der Liste aus `getIndicatorLines`
+    /// (0 = erste; zu große Werte meinen das Ende). Bei Overlays ist die Reihenfolge die
+    /// Zeichenreihenfolge (später = oben), bei eigenen Panes die senkrechte. Farben bleiben.
+    /// Gibt `false` zurück, wenn es die ID nicht gibt.
+    #[wasm_bindgen(js_name = moveIndicator)]
+    pub fn move_indicator(&mut self, pane_id: &str, to_index: usize) -> bool {
+        let Some(from) = self
+            .indicator_panes
+            .iter()
+            .position(|pane| pane.pane_id == pane_id)
+        else {
+            return false;
+        };
+        let pane = self.indicator_panes.remove(from);
+        let to = to_index.min(self.indicator_panes.len());
+        self.indicator_panes.insert(to, pane);
+        self.state.mark_dirty();
+        true
+    }
+
     /// Set one pane height fraction, then normalize all panes.
     #[wasm_bindgen(js_name = setPaneHeightFraction)]
     pub fn set_pane_height_fraction(&mut self, pane_id: &str, fraction: f64) {
@@ -1723,7 +1767,8 @@ impl WasmChart {
     }
 
     /// Alle Indikatoren mit ihren Linien und deren Farbe im aktuellen Theme, als JSON:
-    /// `[{ id, indicatorId, placement: "overlay" | "pane", lines: [{ label, kind, color }] }]`.
+    /// `[{ id, indicatorId, placement: "overlay" | "pane", visible, lines: [{ label, kind, color }] }]`
+    /// in der aktuellen Reihenfolge (`moveIndicator`).
     ///
     /// Für Legenden außerhalb des Charts. Rechnet zuvor die Kerzen ein, die noch kein Frame
     /// gesehen hat; eine Linie erscheint, sobald sie einen Wert hat.
@@ -1744,7 +1789,8 @@ impl WasmChart {
                 serde_json::json!({
                     "id": pane.pane_id,
                     "indicatorId": pane.indicator_id,
-                    "placement": if pane.has_own_pane() { "pane" } else { "overlay" },
+                    "placement": if pane.placement() == kestrel_loom::core::IndicatorPlacement::Pane { "pane" } else { "overlay" },
+                    "visible": pane.is_visible(),
                     "lines": lines,
                 })
             })
@@ -1773,6 +1819,7 @@ impl WasmChart {
         let indicators: Vec<serde_json::Value> = self
             .indicator_panes
             .iter()
+            .filter(|pane| pane.is_visible())
             .map(|pane| {
                 let values: Vec<serde_json::Value> = pane
                     .values_at(&self.state, &self.indicator_panes, candle.time)

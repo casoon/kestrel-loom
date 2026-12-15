@@ -26,9 +26,9 @@ use std::collections::HashMap;
 use serde::Deserialize;
 
 use crate::core::{
-    next_pane_id, normalize_pane_heights, render_chart, update_indicator_panes, Candle, ChartState,
-    HtfOverlay, IndicatorPane, Marker, Palette, PriceLine, RegimeBand, RenderExtras, ScoreStrip,
-    Seconds, TimeRange, Timeframe, DEFAULT_PANE_FRACTION,
+    assign_color_slot, next_pane_id, normalize_pane_heights, render_chart, update_indicator_panes,
+    Candle, ChartState, HtfOverlay, IndicatorPane, Marker, Palette, PriceLine, RegimeBand,
+    RenderExtras, ScoreStrip, Seconds, TimeRange, Timeframe, DEFAULT_PANE_FRACTION,
 };
 use crate::primitives::CandleStyle;
 use crate::rendering::SvgRenderer;
@@ -250,7 +250,9 @@ impl SnapshotScene {
                 _ => next_pane_id(&indicator_panes, &indicator.name),
             };
             let fraction = indicator.height.unwrap_or(DEFAULT_PANE_FRACTION);
-            let pane = IndicatorPane::new(id, &indicator.name, indicator.params.clone(), fraction)?;
+            let mut pane =
+                IndicatorPane::new(id, &indicator.name, indicator.params.clone(), fraction)?;
+            assign_color_slot(&indicator_panes, &mut pane);
             indicator_panes.push(pane);
         }
         normalize_pane_heights(&mut indicator_panes);

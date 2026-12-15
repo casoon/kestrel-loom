@@ -33,17 +33,29 @@ pub struct IndicatorPane {
     pub params_json: String,
     pub height_fraction: f64,
     pub series: IndicatorSeries,
+    /// Ausgeblendet: nicht gezeichnet, ohne Höhe, nicht in der Autoskalierung und nicht
+    /// in den Werten. Die Werte laufen weiter, damit Einblenden sofort wirkt.
+    pub hidden: bool,
+    /// Fest vergebener erster Paletteneintrag eines Overlays (siehe [`assign_color_slot`]).
+    /// `None`: die Farbe folgt der Position unter den Overlays.
+    pub color_slot: Option<usize>,
 }
 
 impl IndicatorPane {
+    /// Wird der Indikator gezeigt?
+    pub fn is_visible(&self) -> bool {
+        !self.hidden
+    }
+
     /// Wohin dieser Indikator gezeichnet wird.
     pub fn placement(&self) -> IndicatorPlacement {
         self.series.placement()
     }
 
-    /// Belegt dieser Indikator eigene Höhe? Overlays liegen auf dem Preischart.
+    /// Belegt dieser Indikator eigene Höhe? Overlays liegen auf dem Preischart, ein
+    /// ausgeblendetes Pane ist eingeklappt.
     pub fn has_own_pane(&self) -> bool {
-        self.placement() == IndicatorPlacement::Pane
+        self.placement() == IndicatorPlacement::Pane && !self.hidden
     }
 
     /// Die Linien mit Werten, ihre Darstellungsart und die Farbe, in der sie gezeichnet
@@ -108,6 +120,8 @@ impl IndicatorPane {
             params_json,
             height_fraction,
             series: IndicatorSeries::new(indicator_id, params)?,
+            hidden: false,
+            color_slot: None,
         })
     }
 }
@@ -119,6 +133,27 @@ pub struct LineValue {
     pub kind: LineKind,
     pub color: Color,
     pub value: Option<f64>,
+}
+
+/// Vergibt einem Overlay seine feste Farbposition: die niedrigste, die kein anderes Overlay
+/// in `others` trägt. Panes beginnen stets bei 0 und bekommen keine. Bleibt bestehen, wenn
+/// andere Indikatoren ausgeblendet, verschoben oder entfernt werden.
+pub fn assign_color_slot(others: &[IndicatorPane], pane: &mut IndicatorPane) {
+    if pane.placement() != IndicatorPlacement::Overlay {
+        pane.color_slot = None;
+        return;
+    }
+    let used: Vec<usize> = others
+        .iter()
+        .filter(|p| p.placement() == IndicatorPlacement::Overlay && p.pane_id != pane.pane_id)
+        .map(|p| color_slot(others, p))
+        .collect();
+    pane.color_slot = Some((0..).find(|n| !used.contains(n)).expect("unendliche Folge"));
+}
+
+/// Der wirksame Farbplatz eines Indikators (fest vergeben oder nach Position).
+pub fn color_slot_of(panes: &[IndicatorPane], pane: &IndicatorPane) -> usize {
+    color_slot(panes, pane)
 }
 
 /// Die nächste freie Instanz-ID für `name`: `pane-{name}` für die erste, danach
@@ -282,6 +317,7 @@ pub fn scene_from_indicator_panes(
 ) -> Option<kestrel_chartkit::viz::scene::Scene> {
     let artifacts: Vec<_> = panes
         .iter()
+        .filter(|pane| !pane.hidden)
         .flat_map(|pane| pane.series.artifacts().iter().cloned())
         .collect();
     if artifacts.is_empty() {
@@ -980,6 +1016,9 @@ pub(crate) fn color_slot(panes: &[IndicatorPane], pane: &IndicatorPane) -> usize
     if pane.placement() != IndicatorPlacement::Overlay {
         return 0;
     }
+    if let Some(slot) = pane.color_slot {
+        return slot;
+    }
     panes
         .iter()
         .filter(|p| p.placement() == IndicatorPlacement::Overlay)
@@ -1013,7 +1052,7 @@ fn render_overlay_indicators(
     let visible_time = vp.time_range();
     for pane in indicator_panes
         .iter()
-        .filter(|pane| pane.placement() == IndicatorPlacement::Overlay)
+        .filter(|pane| pane.placement() == IndicatorPlacement::Overlay && !pane.hidden)
     {
         let slot = color_slot(indicator_panes, pane);
         for (index, line) in pane.series.lines().enumerate() {
@@ -1293,10 +1332,7 @@ fn render_indicator_panes(
             0.0
         };
 
-    for pane in indicator_panes
-        .iter()
-        .filter(|pane| pane.placement() == IndicatorPlacement::Pane)
-    {
+    for pane in indicator_panes.iter().filter(|pane| pane.has_own_pane()) {
         let pane_h = (height * pane.height_fraction).max(56.0);
 
         // Pane und Achsenspalte deckend, ohne Trennlinien: Abstand und Titel genügen.
@@ -1444,7 +1480,7 @@ fn overlay_price_extent(
     let mut extent: Option<(f64, f64)> = None;
     for pane in indicator_panes
         .iter()
-        .filter(|pane| pane.placement() == IndicatorPlacement::Overlay)
+        .filter(|pane| pane.placement() == IndicatorPlacement::Overlay && !pane.hidden)
     {
         for line in pane.series.lines() {
             for (time, value) in line.points.iter() {
@@ -1852,6 +1888,73 @@ mod tests {
         assert_eq!(next_pane_id(&panes, "ema"), "pane-ema-2");
         assert_eq!(color_slot(&panes, &panes[0]), 0);
         assert_eq!(color_slot(&panes, &panes[1]), 1);
+    }
+
+    /// Overlays wie die Demo sie anlegt: Platz beim Anlegen vergeben.
+    fn added(panes: &mut Vec<IndicatorPane>, id: &str, indicator: &str) {
+        let mut p = pane(id, indicator);
+        assign_color_slot(panes, &mut p);
+        panes.push(p);
+    }
+
+    fn candles_for(n: i64) -> Vec<Candle> {
+        (0..n)
+            .map(|i| {
+                let c = 100.0 + i as f64;
+                Candle::new(Seconds(1_000 + i * 300), c, c + 1.0, c - 1.0, c, 10.0)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_colour_slot_survives_removing_an_earlier_overlay() {
+        let mut panes = vec![];
+        for id in ["a", "b", "c"] {
+            added(&mut panes, id, "ema");
+        }
+        assert_eq!(color_slot(&panes, &panes[2]), 2);
+        panes.remove(0);
+        // Früher rutschte "c" auf Platz 1 und wechselte die Farbe.
+        assert_eq!(color_slot(&panes, &panes[0]), 1);
+        assert_eq!(color_slot(&panes, &panes[1]), 2);
+        // Der freie Platz 0 wird als Nächstes vergeben.
+        added(&mut panes, "d", "sma");
+        assert_eq!(color_slot(&panes, &panes[2]), 0);
+        // Umordnen ändert keine Farbe.
+        let before: Vec<usize> = panes.iter().map(|p| color_slot(&panes, p)).collect();
+        panes.reverse();
+        let after: Vec<usize> = panes.iter().map(|p| color_slot(&panes, p)).collect();
+        assert_eq!(before.iter().rev().copied().collect::<Vec<_>>(), after);
+    }
+
+    #[test]
+    fn a_hidden_overlay_is_left_out_of_autoscale_and_values() {
+        let mut state = ChartState::new(800, 400, Timeframe::M5);
+        let candles = candles_for(40);
+        state.set_candles(candles.clone());
+        let mut panes = vec![];
+        added(&mut panes, "bb", "bollinger");
+        update_indicator_panes(&mut panes, &candles);
+        let shown = overlay_price_extent(&panes, &state);
+        assert!(shown.is_some());
+
+        panes[0].hidden = true;
+        assert_eq!(overlay_price_extent(&panes, &state), None);
+        // Die Werte laufen weiter: Einblenden ist sofort wieder da.
+        update_indicator_panes(&mut panes, &candles);
+        assert!(panes[0].series.lines().next().unwrap().points.len() > 10);
+        panes[0].hidden = false;
+        assert_eq!(overlay_price_extent(&panes, &state), shown);
+    }
+
+    #[test]
+    fn a_hidden_pane_takes_no_height() {
+        let mut panes = vec![pane("rsi", "rsi"), pane("macd", "macd")];
+        assert!((pane_height_total(&panes) - 0.4).abs() < 1e-9);
+        panes[0].hidden = true;
+        assert!((pane_height_total(&panes) - 0.2).abs() < 1e-9);
+        assert!(!panes[0].has_own_pane());
+        assert!(panes[1].has_own_pane());
     }
 
     #[test]

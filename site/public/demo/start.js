@@ -10,6 +10,21 @@ const L = de
       overlay: 'Overlay',
       pane: 'Pane',
       remove: (n) => `${n} entfernen`,
+      hide: (n) => `${n} ausblenden`,
+      show: (n) => `${n} einblenden`,
+      settings: (n) => `Einstellungen von ${n}`,
+      hideText: 'Ausblenden',
+      showText: 'Einblenden',
+      removeText: 'Entfernen',
+      duplicateText: 'Duplizieren',
+      moveUpText: 'Nach oben',
+      moveDownText: 'Nach unten',
+      moveUp: (n) => `${n} nach oben`,
+      moveDown: (n) => `${n} nach unten`,
+      hidden: (n) => `${n} ausgeblendet.`,
+      shown: (n) => `${n} eingeblendet.`,
+      moved: (n) => `${n} verschoben.`,
+      duplicated: (n, id) => `${n} dupliziert (${id}).`,
       rejectedAdd: (n, e) => `indicators.add("${n}") wurde abgelehnt: ${e}`,
       param: (n, p, v) => `${n}: ${p} = ${v}.`,
       removed: (n) => `${n} entfernt.`,
@@ -73,6 +88,21 @@ const L = de
       overlay: 'overlay',
       pane: 'pane',
       remove: (n) => `Remove ${n}`,
+      hide: (n) => `Hide ${n}`,
+      show: (n) => `Show ${n}`,
+      settings: (n) => `Settings of ${n}`,
+      hideText: 'Hide',
+      showText: 'Show',
+      removeText: 'Remove',
+      duplicateText: 'Duplicate',
+      moveUpText: 'Move up',
+      moveDownText: 'Move down',
+      moveUp: (n) => `Move ${n} up`,
+      moveDown: (n) => `Move ${n} down`,
+      hidden: (n) => `${n} hidden.`,
+      shown: (n) => `${n} shown.`,
+      moved: (n) => `${n} moved.`,
+      duplicated: (n, id) => `${n} duplicated (${id}).`,
       rejectedAdd: (n, e) => `indicators.add("${n}") was rejected: ${e}`,
       param: (n, p, v) => `${n}: ${p} = ${v}.`,
       removed: (n) => `Removed ${n}.`,
@@ -303,11 +333,16 @@ try {
     el.className = `change ${change >= 0 ? 'up' : 'down'}`;
   };
 
-  const legend = $('demo-legend');
+  const legendOhlc = $('demo-ohlc');
+  const legendRows = $('demo-legend-rows');
+  // instance id -> element of its values in the legend; rebuilt with the rows
+  const rowValues = new Map();
   // The last chart.onCrosshair event, or null while the pointer is off the chart.
   let hover = null;
   let pointerTime = null; // time of the last bar the pointer touched
   const esc = (text) => String(text).replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
+  // Only the numbers change with the pointer: the rows with their buttons stay, so a focused
+  // button keeps its focus.
   const updateLegend = () => {
     const last = bars[shownCount() - 1];
     if (!last) return;
@@ -316,24 +351,20 @@ try {
     const time = hover?.time ?? last.time;
     const values = hover?.indicators ?? chart.indicators.valuesAt();
     const dir = bar.close >= bar.open ? 'up' : 'down';
-    // One entry per instance: its name with parameters, then each line's value in the line's colour.
-    const lines = values
-      .map((ind) => {
-        const params = Object.values(active.get(ind.id)?.params ?? ind.params).join(', ');
-        const cells = ind.values
-          .slice(0, 4)
-          .map(
-            (v) =>
-              `<i style="background:${v.color}" title="${esc(v.label)}"></i><span style="color:${v.color};margin-right:8px">${fmt(v.value)}</span>`,
-          )
-          .join('');
-        return `<span class="line">${esc(ind.indicatorId)}${params ? `(${esc(params)})` : ''} ${cells}</span>`;
-      })
-      .join(' · ');
-    legend.innerHTML =
-      `<span class="ohlc">${timeText(time)} · O <b>${fmt(bar.open)}</b> H <b>${fmt(bar.high)}</b> ` +
-      `L <b>${fmt(bar.low)}</b> C <b class="change ${dir}">${fmt(bar.close)}</b> V <b>${Math.round(bar.volume ?? 0)}</b></span>` +
-      (lines ? `<span>${lines}</span>` : '');
+    legendOhlc.innerHTML =
+      `${timeText(time)} · O <b>${fmt(bar.open)}</b> H <b>${fmt(bar.high)}</b> ` +
+      `L <b>${fmt(bar.low)}</b> C <b class="change ${dir}">${fmt(bar.close)}</b> V <b>${Math.round(bar.volume ?? 0)}</b>`;
+    // Hidden instances have no values: their cell stays empty.
+    for (const [id, cell] of rowValues) {
+      const ind = values.find((v) => v.id === id);
+      cell.innerHTML = (ind?.values ?? [])
+        .slice(0, 4)
+        .map(
+          (v) =>
+            `<i style="background:${v.color}" title="${esc(v.label)}"></i><span style="color:${v.color}">${fmt(v.value)}</span>`,
+        )
+        .join('');
+    }
   };
   chart.onCrosshair((event) => {
     hover = event.time === null ? null : event;
@@ -371,30 +402,251 @@ try {
     active.delete(id);
   };
 
+  // Small line icons for the row buttons; the buttons carry the accessible names.
+  const ICONS = {
+    eye: '<path d="M1.5 8s2.4-4.5 6.5-4.5S14.5 8 14.5 8 12.1 12.5 8 12.5 1.5 8 1.5 8Z"/><circle cx="8" cy="8" r="2"/>',
+    eyeOff:
+      '<path d="M1.5 8s2.4-4.5 6.5-4.5S14.5 8 14.5 8 12.1 12.5 8 12.5 1.5 8 1.5 8Z"/><circle cx="8" cy="8" r="2"/><path d="M2.5 13.5l11-11"/>',
+    gear: '<circle cx="8" cy="8" r="2.2"/><path d="M8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2M3.4 3.4l1.4 1.4M11.2 11.2l1.4 1.4M12.6 3.4l-1.4 1.4M4.8 11.2l-1.4 1.4"/>',
+    x: '<path d="M3.5 3.5l9 9M12.5 3.5l-9 9"/>',
+    up: '<path d="M4 10l4-4 4 4"/>',
+    down: '<path d="M4 6l4 4 4-4"/>',
+  };
+  const iconButton = (icon, label, onClick, className = '') => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    if (className) button.className = className;
+    button.setAttribute('aria-label', label);
+    button.title = label;
+    button.innerHTML = `<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">${ICONS[icon]}</svg>`;
+    button.addEventListener('click', onClick);
+    return button;
+  };
+
+  // The chart owns the order and the visibility; the page adds name and parameters. Instances
+  // in the chart's order, with the entry of the catalog.
+  const instances = () =>
+    activeLines
+      .filter((l) => active.has(l.id))
+      .map((l) => {
+        const { name, params } = active.get(l.id);
+        const shown = Object.values(params);
+        const text = shown.length > 4 ? `${shown.slice(0, 4).join(', ')}, …` : shown.join(', ');
+        return {
+          id: l.id,
+          name,
+          params,
+          visible: l.visible !== false,
+          lines: l.lines,
+          placement: l.placement,
+          entry: byName.get(name),
+          label: text ? `${name}(${text})` : name,
+        };
+      });
+
+  // Changed parameters mean a new instance: the chart replaces it under the same id and
+  // keeps its colour, place and visibility.
+  const setParam = (inst, p, value) => {
+    if (addIndicator(inst.name, { ...inst.params, [p.name]: value }, inst.id)) {
+      status.textContent = L.param(inst.name, p.name, value);
+    }
+    refresh();
+  };
+  // All numeric parameters of an instance; label = name, title = meaning.
+  const paramFields = (inst) => {
+    const box = document.createElement('div');
+    box.className = 'params';
+    for (const p of inst.entry.params) {
+      const lab = document.createElement('label');
+      lab.title = p.meaning;
+      const input = document.createElement('input');
+      input.type = 'number';
+      input.min = String(p.min);
+      input.max = String(Math.min(p.max, 100000));
+      input.step = p.integer ? '1' : 'any';
+      input.value = String(inst.params[p.name] ?? p.default);
+      input.addEventListener('change', () => {
+        const value = Number(input.value);
+        if (Number.isFinite(value)) setParam(inst, p, value);
+      });
+      lab.append(p.name, input);
+      box.append(lab);
+    }
+    return box;
+  };
+
+  const toggleVisible = (inst) => {
+    chart.indicators.visible(inst.id, !inst.visible);
+    status.textContent = (inst.visible ? L.hidden : L.shown)(inst.label);
+    refresh();
+  };
+  const removeInstance = (inst) => {
+    removeIndicator(inst.id);
+    status.textContent = L.removed(inst.name);
+    refresh();
+  };
+  // One step in the chart's order, among instances of the same kind: overlays are drawn in
+  // that order, own panes stack in it. `delta` is -1 (up) or +1 (down).
+  const neighbour = (inst, delta) => {
+    const list = instances();
+    const at = list.findIndex((i) => i.id === inst.id);
+    for (let i = at + delta; i >= 0 && i < list.length; i += delta) {
+      if (list[i].placement === inst.placement) return list[i];
+    }
+    return null;
+  };
+  const moveInstance = (inst, delta) => {
+    const target = neighbour(inst, delta);
+    if (!target) return;
+    const index = activeLines.findIndex((l) => l.id === target.id);
+    chart.indicators.move(inst.id, index);
+    status.textContent = L.moved(inst.label);
+    refresh();
+  };
+  // Same parameters, next to the original: SMA 20 and SMA 50 side by side.
+  const duplicateInstance = (inst) => {
+    const made = addIndicator(inst.name, inst.params);
+    if (!made) return;
+    const at = activeLines.findIndex((l) => l.id === inst.id);
+    chart.indicators.move(made, at + 1);
+    status.textContent = L.duplicated(inst.label, made);
+    refresh();
+  };
+
+  // --- Settings popover: opened from the legend, anchored to its row ------------------
+
+  const pop = $('demo-settings');
+  let settingsId = null;
+  const placePopover = () => {
+    const row = legendRows.querySelector(`[data-id="${CSS.escape(settingsId)}"]`);
+    if (!row) return;
+    const r = row.getBoundingClientRect();
+    const width = pop.offsetWidth;
+    pop.style.left = `${Math.max(8, Math.min(r.left, window.innerWidth - width - 8))}px`;
+    pop.style.top = `${Math.min(r.bottom + 4, Math.max(8, window.innerHeight - pop.offsetHeight - 8))}px`;
+  };
+  const renderSettings = () => {
+    const inst = instances().find((i) => i.id === settingsId);
+    if (!inst) {
+      if (pop.matches(':popover-open')) pop.hidePopover();
+      return;
+    }
+    pop.setAttribute('aria-label', L.settings(inst.label));
+    const title = document.createElement('p');
+    title.className = 'title';
+    title.textContent = inst.label;
+    title.title = inst.entry.description;
+    const actions = document.createElement('div');
+    actions.className = 'actions';
+    const action = (text, onClick, disabled = false) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = text;
+      b.disabled = disabled;
+      b.addEventListener('click', onClick);
+      return b;
+    };
+    actions.append(
+      action(`↑ ${L.moveUpText}`, () => moveInstance(inst, -1), !neighbour(inst, -1)),
+      action(`↓ ${L.moveDownText}`, () => moveInstance(inst, 1), !neighbour(inst, 1)),
+      action(inst.visible ? L.hideText : L.showText, () => toggleVisible(inst)),
+      action(L.duplicateText, () => duplicateInstance(inst)),
+      action(L.removeText, () => removeInstance(inst)),
+    );
+    pop.replaceChildren(title, ...(inst.entry.params.length ? [paramFields(inst)] : []), actions);
+  };
+  // Content is rebuilt after structural changes (move, hide, new parameters), never while a
+  // number is being typed: a parameter change keeps the field, only the title follows.
+  const openSettings = (id) => {
+    settingsId = id;
+    renderSettings();
+    if (!pop.matches(':popover-open')) pop.showPopover();
+    placePopover();
+    (pop.querySelector('input') ?? pop.querySelector('button:not(:disabled)'))?.focus();
+  };
+  pop.addEventListener('toggle', (e) => {
+    if (e.newState !== 'closed') return;
+    const id = settingsId;
+    settingsId = null;
+    // Esc and the buttons return the focus to the row's gear; a click elsewhere keeps its own.
+    if (document.activeElement === document.body || pop.contains(document.activeElement)) {
+      legendRows.querySelector(`[data-id="${CSS.escape(id)}"] .gear`)?.focus();
+    }
+  });
+
   const renderActive = () => {
     activeLines = chart.indicators.lines();
     // Values of an event may predate this change (new instance, theme colours): ask again.
     if (hover) hover = { ...hover, indicators: chart.indicators.valuesAt(hover.time) };
-    updateLegend();
+    const list = instances();
 
-    const list = $('demo-active');
-    $('demo-active-count').textContent = String(active.size);
-    list.replaceChildren();
-    if (active.size === 0) {
+    // Legend rows above the chart: name with parameters and values, buttons on hover or focus.
+    legendRows.replaceChildren();
+    rowValues.clear();
+    for (const inst of list) {
+      const li = document.createElement('li');
+      li.className = inst.visible ? 'row' : 'row off';
+      li.dataset.id = inst.id;
+      const swatches = document.createElement('span');
+      swatches.className = 'swatches';
+      for (const line of inst.lines.slice(0, 4)) {
+        const sw = document.createElement('i');
+        sw.style.background = line.color;
+        sw.title = line.label;
+        swatches.append(sw);
+      }
+      const name = document.createElement('button');
+      name.type = 'button';
+      name.className = 'name';
+      name.textContent = inst.label;
+      name.title = inst.entry.description;
+      name.setAttribute('aria-label', L.settings(inst.label));
+      name.addEventListener('click', () => openSettings(inst.id));
+      const values = document.createElement('span');
+      values.className = 'vals';
+      values.setAttribute('aria-hidden', 'true');
+      rowValues.set(inst.id, values);
+      const tools = document.createElement('span');
+      tools.className = 'tools';
+      tools.append(
+        iconButton(inst.visible ? 'eye' : 'eyeOff', (inst.visible ? L.hide : L.show)(inst.label), () =>
+          toggleVisible(inst),
+        ),
+        iconButton('gear', L.settings(inst.label), () => openSettings(inst.id), 'gear'),
+        iconButton('x', L.remove(inst.label), () => removeInstance(inst)),
+      );
+      li.append(swatches, name, values, tools);
+      legendRows.append(li);
+    }
+    updateLegend();
+    if (settingsId !== null) {
+      // The popover follows its row; its fields stay while a number is being edited.
+      if (pop.contains(document.activeElement) && document.activeElement.tagName === 'INPUT') {
+        const inst = list.find((i) => i.id === settingsId);
+        if (inst) pop.querySelector('.title').textContent = inst.label;
+      } else {
+        renderSettings();
+      }
+      placePopover();
+    }
+
+    // The side list mirrors the legend: same order, same controls, parameters inline.
+    const panel = $('demo-active');
+    $('demo-active-count').textContent = String(list.length);
+    panel.replaceChildren();
+    if (list.length === 0) {
       const li = document.createElement('li');
       li.className = 'empty';
       li.textContent = L.noIndicators;
-      list.append(li);
+      panel.append(li);
     }
-    for (const [id, { name, params }] of active) {
-      const entry = byName.get(name);
-      const lines = activeLines.find((l) => l.id === id)?.lines ?? [];
+    for (const inst of list) {
       const li = document.createElement('li');
-      li.className = 'item';
-      li.title = entry.description;
+      li.className = inst.visible ? 'item' : 'item off';
+      li.title = inst.entry.description;
       const head = document.createElement('div');
       head.className = 'head';
-      for (const line of lines.slice(0, 4)) {
+      for (const line of inst.lines.slice(0, 4)) {
         const sw = document.createElement('span');
         sw.className = 'swatch';
         sw.style.background = line.color;
@@ -402,49 +654,27 @@ try {
         head.append(sw);
       }
       const label = document.createElement('strong');
-      label.textContent = name;
+      label.textContent = inst.label;
       const where = document.createElement('span');
       where.className = 'count';
-      where.textContent = entry.placement === 'overlay' ? L.overlay : L.pane;
-      const remove = document.createElement('button');
-      remove.type = 'button';
-      remove.textContent = '×';
-      remove.setAttribute('aria-label', L.remove(name));
-      remove.addEventListener('click', () => {
-        removeIndicator(id);
-        status.textContent = L.removed(name);
-        refresh();
-      });
-      head.append(label, where, remove);
+      where.textContent = inst.entry.placement === 'overlay' ? L.overlay : L.pane;
+      const up = iconButton('up', L.moveUp(inst.label), () => moveInstance(inst, -1));
+      const down = iconButton('down', L.moveDown(inst.label), () => moveInstance(inst, 1));
+      up.disabled = !neighbour(inst, -1);
+      down.disabled = !neighbour(inst, 1);
+      head.append(
+        label,
+        where,
+        up,
+        down,
+        iconButton(inst.visible ? 'eye' : 'eyeOff', (inst.visible ? L.hide : L.show)(inst.label), () =>
+          toggleVisible(inst),
+        ),
+        iconButton('x', L.remove(inst.label), () => removeInstance(inst)),
+      );
       li.append(head);
-
-      if (entry.params.length) {
-        const box = document.createElement('div');
-        box.className = 'params';
-        for (const p of entry.params.slice(0, 6)) {
-          const lab = document.createElement('label');
-          lab.title = p.meaning;
-          const input = document.createElement('input');
-          input.type = 'number';
-          input.min = String(p.min);
-          input.max = String(Math.min(p.max, 100000));
-          input.step = p.integer ? '1' : 'any';
-          input.value = String(params[p.name] ?? p.default);
-          input.addEventListener('change', () => {
-            const value = Number(input.value);
-            if (!Number.isFinite(value)) return;
-            // Changed parameters mean a new instance: the chart replaces it under the same id.
-            if (addIndicator(name, { ...params, [p.name]: value }, id)) {
-              status.textContent = L.param(name, p.name, value);
-            }
-            refresh();
-          });
-          lab.append(p.name, input);
-          box.append(lab);
-        }
-        li.append(box);
-      }
-      list.append(li);
+      if (inst.entry.params.length) li.append(paramFields(inst));
+      panel.append(li);
     }
     for (const button of all('#demo-library button[data-name]')) {
       const on = [...active.values()].some((i) => i.name === button.dataset.name);
@@ -839,8 +1069,8 @@ try {
       tf = button.dataset.tf;
       press('[data-tf]', button);
       // A new series: indicators restart on it with the same parameters.
+      // Replacing under the same id keeps colour, order and visibility.
       const keep = [...active];
-      for (const [id] of keep) removeIndicator(id);
       chart.tools.clear();
       loadBars();
       for (const [id, { name, params }] of keep) addIndicator(name, params, id);
@@ -1105,6 +1335,7 @@ try {
   }
 
   for (const el of all('#demo-workspace button, #demo-workspace input, #demo-workspace select')) el.disabled = false;
+  refresh(); // sets the disabled state of the move buttons again
   workspace.dataset.ready = 'true';
   syncReplay();
   status.textContent = startMessage ?? L.running(bars.length, catalog.length, families.size);
