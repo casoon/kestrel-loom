@@ -207,13 +207,14 @@ pub fn axis_zone_at(
     width: f64,
     height: f64,
     indicator_panes: &[IndicatorPane],
+    strip_reserve: f64,
     x: f64,
     y: f64,
 ) -> Option<AxisZone> {
     if y >= height - TIME_AXIS_HEIGHT_PX && y <= height {
         return Some(AxisZone::Time);
     }
-    let main_height = main_chart_height(indicator_panes, height);
+    let main_height = main_chart_height(indicator_panes, height, strip_reserve);
     if x >= width - PRICE_AXIS_WIDTH_PX && x <= width && y >= 0.0 && y < main_height {
         return Some(AxisZone::Price);
     }
@@ -326,7 +327,8 @@ pub fn render_chart(state: &mut ChartState, extras: &RenderExtras, renderer: &mu
     // `pane_inset`; `price_to_y`/`y_to_price` und alle Abbildungen darüber — Kerzen,
     // Szenen, Werkzeuge, Fadenkreuz — rechnen damit stets auf dem Hauptbereich.
     let full_height = f64::from(state.viewport.dimensions.height);
-    let main_height = main_chart_height(indicator_panes, full_height);
+    let strip_reserve = strip_reserve_px(state, indicator_panes);
+    let main_height = main_chart_height(indicator_panes, full_height, strip_reserve);
     state.viewport.pane_inset = full_height - main_height;
 
     // Draw grid
@@ -372,6 +374,9 @@ pub fn render_chart(state: &mut ChartState, extras: &RenderExtras, renderer: &mu
     // Kerzen und Volumen bleiben im Hauptbereich: Pane-Hintergründe und Achsen
     // überdecken sonst, was darüber hinausragt.
     renderer.set_clip(0.0, 0.0, state.viewport.plot_width(), main_height);
+
+    // Regime-Bänder liegen ganz hinten: hinter Szenen, Volumen und Kerzen.
+    super::explain::render_regime_bands(state, renderer, main_height);
 
     // Chartkit-Szenen in zwei Durchgängen: Flächen (`z_order` ≤ 0, etwa Zonen)
     // liegen hinter den Kerzen, Linien, Marker und Beschriftungen davor.
@@ -661,6 +666,8 @@ pub fn render_chart(state: &mut ChartState, extras: &RenderExtras, renderer: &mu
 
     render_last_price_line(state, main_height, renderer);
 
+    super::explain::render_score_strip(state, renderer, main_height);
+
     render_indicator_panes(indicator_panes, state, renderer);
 
     // Draw crosshair with pixel-perfect rendering
@@ -871,12 +878,37 @@ pub fn pane_height_total(indicator_panes: &[IndicatorPane]) -> f64 {
         .sum()
 }
 
-fn main_chart_height(indicator_panes: &[IndicatorPane], height: f64) -> f64 {
+/// Pixel, die der Score-Streifen dem Preischart nimmt: seine Höhe, und ohne
+/// Indikator-Pane darunter zusätzlich der Platz von Zeitachse und Zeitleiste — der
+/// Streifen sitzt über ihnen, nicht unter ihnen. Mit Panes bleibt deren Geometrie
+/// unberührt: der Streifen belegt das Ende des Bereichs über dem ersten Pane.
+pub fn strip_reserve_px(state: &ChartState, indicator_panes: &[IndicatorPane]) -> f64 {
+    let Some(strip) = &state.score_strip else {
+        return 0.0;
+    };
+    let below = if pane_height_total(indicator_panes) > 0.0 {
+        0.0
+    } else {
+        TIME_AXIS_HEIGHT_PX
+            + if state.options.show_scrollbar {
+                SCROLLBAR_HEIGHT
+            } else {
+                0.0
+            }
+    };
+    strip.height + below
+}
+
+/// Höhe des Preischarts: der Bereich über den Indikator-Panes abzüglich `strip_reserve`
+/// (siehe [`strip_reserve_px`]). Der Streifen nimmt dem Preischart höchstens die Hälfte.
+fn main_chart_height(indicator_panes: &[IndicatorPane], height: f64, strip_reserve: f64) -> f64 {
     let indicator_total = pane_height_total(indicator_panes);
-    if indicator_total <= 0.0 {
-        return height;
-    }
-    height * (1.0 - indicator_total).max(0.38)
+    let region = if indicator_total <= 0.0 {
+        height
+    } else {
+        height * (1.0 - indicator_total).max(0.38)
+    };
+    (region - strip_reserve).max(region * 0.5)
 }
 
 /// Anzahl der Töne je Theme. Mehr als acht trennt das Auge nicht mehr.
@@ -1577,6 +1609,28 @@ fn render_crosshair_labels(
             &ticks::format_price(vp.y_to_price(y), decimals, state.price_format.tick_size),
             fill,
         );
+    } else if let Some(strip) = state
+        .score_strip
+        .as_ref()
+        .filter(|strip| y > main_height && y <= main_height + strip.height)
+    {
+        // Über dem Score-Streifen: der Wert der Bar unter dem Fadenkreuz.
+        let bar = vp.x_to_bar(crosshair.x).round();
+        let reading = (bar >= 0.0)
+            .then(|| vp.bar_index().index_to_time(bar as usize))
+            .flatten()
+            .and_then(|time| state.score_at(time));
+        if let Some(reading) = reading {
+            draw_price_tag(
+                renderer,
+                width,
+                main_height + strip.height / 2.0,
+                main_height,
+                main_height + strip.height,
+                &format!("{:+.2}", reading.value),
+                reading.color.with_alpha(1.0),
+            );
+        }
     } else if let Some((value, decimals, plot_top, plot_bottom)) =
         pane_value_at(state, indicator_panes, y)
     {
@@ -1661,7 +1715,11 @@ fn render_axes(state: &ChartState, indicator_panes: &[IndicatorPane], renderer: 
     let vp = &state.viewport;
     let width = vp.dimensions.width as f64;
     let height = vp.dimensions.height as f64;
-    let main_height = main_chart_height(indicator_panes, height);
+    let main_height = main_chart_height(
+        indicator_panes,
+        height,
+        strip_reserve_px(state, indicator_panes),
+    );
     let axis_color = state.options.text_color.with_alpha(0.7);
     // Die Achsenspalten sind deckend: der Datenbereich endet vor ihnen.
     let bg = state.options.background_color.with_alpha(1.0);

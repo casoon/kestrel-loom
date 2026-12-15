@@ -157,6 +157,7 @@ fn annotated_spec(style: &str) -> SnapshotSpec {
             shape: MarkerShape::ArrowUp,
             color: Color::rgb(46, 158, 106),
             text: Some("Long <1> & \"co\"".to_string()),
+            detail: None,
             id: None,
         },
         Marker {
@@ -165,6 +166,7 @@ fn annotated_spec(style: &str) -> SnapshotSpec {
             shape: MarkerShape::Circle,
             color: Color::rgb(209, 73, 75),
             text: None,
+            detail: None,
             id: None,
         },
     ];
@@ -347,4 +349,72 @@ fn bad_input_is_an_error_not_an_empty_chart() {
 fn an_empty_chart_still_renders_a_document() {
     let svg = render_svg_json(r#"{"candles": []}"#, 320, 200).unwrap();
     check_well_formed(&svg);
+}
+
+fn explained_spec() -> SnapshotSpec {
+    let mut spec = base_spec(120);
+    spec.theme = Some("light".to_string());
+    let time = |bar: usize| spec.candles[bar].time.0;
+    spec.regime = serde_json::from_str(&format!(
+        r##"[
+            {{ "from": {}, "to": {}, "kind": "range", "label": "Seitwärts" }},
+            {{ "from": {}, "to": {}, "kind": "trend-up" }},
+            {{ "from": {}, "to": {}, "kind": "etwas-eigenes", "color": "#8844cc" }}
+        ]"##,
+        time(0),
+        time(40),
+        time(40),
+        time(80),
+        time(80),
+        time(119)
+    ))
+    .unwrap();
+    spec.score_strip = Some(
+        serde_json::from_str(&format!(
+            r##"{{ "values": [{}], "min": -1, "max": 1, "height": 14 }}"##,
+            (0..120)
+                .map(|i| format!(
+                    r#"{{ "time": {}, "value": {:.3} }}"#,
+                    time(i),
+                    (i as f64 / 9.0).sin()
+                ))
+                .collect::<Vec<_>>()
+                .join(",")
+        ))
+        .unwrap(),
+    );
+    spec
+}
+
+#[test]
+fn regime_bands_and_the_score_strip_are_stable() {
+    let svg = render_svg(&explained_spec(), 800, 400).unwrap();
+    check_well_formed(&svg);
+    assert!(
+        svg.contains("Seitwärts"),
+        "die Bandbeschriftung steht im Bild"
+    );
+    assert!(svg.contains("Score"));
+    assert_golden("svg_regime_and_score_strip", &svg);
+}
+
+#[test]
+fn regime_and_score_strip_come_through_the_json_entry_point() {
+    let json = r##"{
+        "timeframe": "5m",
+        "regime": [ { "from": 0, "to": 600, "kind": "trend-down", "color": "#ff0000" } ],
+        "scoreStrip": { "values": [ { "time": 300, "value": 0.5 } ], "min": 0, "max": 1,
+                        "colors": ["#000000", "#808080", "#ffffff"] },
+        "candles": [
+            {"time": 0, "o": 10, "h": 12, "l": 9, "c": 11, "v": 1},
+            {"time": 300, "o": 11, "h": 13, "l": 10, "c": 12, "v": 1},
+            {"time": 600, "o": 12, "h": 12.5, "l": 8, "c": 9, "v": 1}
+        ]
+    }"##;
+    let svg = render_svg_json(json, 400, 300).unwrap();
+    check_well_formed(&svg);
+    // 0.5 auf [0, 1] ist die Mitte der Skala.
+    assert!(svg.contains("fill=\"#808080\""), "Mittelwert der Skala");
+    assert!(render_svg_json(&json.replace("\"min\": 0", "\"min\": 1"), 400, 300).is_err());
+    assert!(render_svg_json(&json.replace("trend-down", ""), 400, 300).is_err());
 }

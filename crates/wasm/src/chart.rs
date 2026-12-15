@@ -1380,6 +1380,102 @@ impl WasmChart {
         serde_json::to_string(&self.state.markers_at(x, y)).unwrap_or_else(|_| "[]".to_string())
     }
 
+    // ========== Erklärungsebene: Regime und Score-Streifen ==========
+
+    /// Ersetzt alle Regime-Bänder. JSON-Array aus `{ from, to, kind, color?, label? }`:
+    /// `from`/`to` in Sekunden (`to` ausschließlich; Teilbars rasten auf die Bars ein, die
+    /// sie enthalten), `kind` `trend-up`, `trend-down`, `range`, `volatile` oder ein eigener
+    /// Name, `color` ein Hexwert — ohne Alphawert mit 14 % Deckkraft. Bei Fehlern bleibt
+    /// alles, wie es war.
+    #[wasm_bindgen(js_name = setRegime)]
+    pub fn set_regime(&mut self, bands_json: &str) -> Result<(), JsValue> {
+        let bands: Vec<kestrel_loom::core::RegimeBand> = serde_json::from_str(bands_json)
+            .map_err(|e| JsValue::from_str(&format!("Ungültiges Regime: {e}")))?;
+        self.state
+            .set_regime(bands)
+            .map_err(|e| JsValue::from_str(&e))
+    }
+
+    /// Entfernt alle Regime-Bänder.
+    #[wasm_bindgen(js_name = clearRegime)]
+    pub fn clear_regime(&mut self) {
+        self.state.clear_regime();
+    }
+
+    /// Alle Regime-Bänder als JSON-Array.
+    #[wasm_bindgen(js_name = getRegime)]
+    pub fn get_regime(&self) -> String {
+        serde_json::to_string(&self.state.regime).unwrap_or_else(|_| "[]".to_string())
+    }
+
+    /// Leitet die Bänder aus dem Zustand (`state`) eines Chartkit-Indikators ab und setzt
+    /// sie. `params_json`: `{ "name": zahl }`; `mapping_json`: `{ "zustand": "art" }` oder
+    /// `{ "zustand": { kind, color?, label? } }` — leer gilt für `market_state_chain` die
+    /// Standardzuordnung. Gibt die gesetzten Bänder als JSON zurück. Eine Momentaufnahme der
+    /// jetzigen Kerzen.
+    #[wasm_bindgen(js_name = setRegimeFromIndicator)]
+    pub fn set_regime_from_indicator(
+        &mut self,
+        name: &str,
+        params_json: &str,
+        mapping_json: &str,
+    ) -> Result<String, JsValue> {
+        let params = parse_params(params_json)?;
+        let trimmed = mapping_json.trim();
+        let mapping: HashMap<String, kestrel_loom::core::RegimeTarget> = if trimmed.is_empty() {
+            HashMap::new()
+        } else {
+            serde_json::from_str(trimmed)
+                .map_err(|e| JsValue::from_str(&format!("Ungültige Zuordnung: {e}")))?
+        };
+        let bands = kestrel_loom::core::regime_bands_from_indicator(
+            name,
+            &params,
+            self.state.candles(),
+            self.state.timeframe.duration_secs(),
+            &mapping,
+        )
+        .map_err(|e| JsValue::from_str(&e))?;
+        self.state
+            .set_regime(bands)
+            .map_err(|e| JsValue::from_str(&e))?;
+        Ok(self.get_regime())
+    }
+
+    /// Setzt den Score-Streifen. JSON `{ values: [{ time, value }], min, max, colors?,
+    /// height? }`: ein Wert je Bar (die Bar, die `time` enthält; bei mehreren gilt der
+    /// letzte), `colors` `[niedrig, Mitte, hoch]` als Hex (sonst Bär-/Bull-Farbe der
+    /// Palette), `height` in Pixeln (4–40, Standard 12). Bei Fehlern bleibt alles, wie es war.
+    #[wasm_bindgen(js_name = setScoreStrip)]
+    pub fn set_score_strip(&mut self, strip_json: &str) -> Result<(), JsValue> {
+        let strip: kestrel_loom::core::ScoreStrip = serde_json::from_str(strip_json)
+            .map_err(|e| JsValue::from_str(&format!("Ungültiger Score-Streifen: {e}")))?;
+        self.state
+            .set_score_strip(Some(strip))
+            .map_err(|e| JsValue::from_str(&e))
+    }
+
+    /// Entfernt den Score-Streifen.
+    #[wasm_bindgen(js_name = clearScoreStrip)]
+    pub fn clear_score_strip(&mut self) {
+        // Ohne Streifen gibt es nichts zu prüfen, `None` ist nie ein Fehler.
+        let _ = self.state.set_score_strip(None);
+    }
+
+    /// Der Score-Streifen als JSON oder `null`.
+    #[wasm_bindgen(js_name = getScoreStrip)]
+    pub fn get_score_strip(&self) -> String {
+        serde_json::to_string(&self.state.score_strip).unwrap_or_else(|_| "null".to_string())
+    }
+
+    /// Wert des Streifens an der Bar, die `time` enthält:
+    /// `{ time, value, color, min, max }` oder `null`.
+    #[wasm_bindgen(js_name = scoreAt)]
+    pub fn score_at(&self, time: i64) -> String {
+        score_json(&self.state, Seconds(time))
+            .map_or_else(|| "null".to_string(), |value| value.to_string())
+    }
+
     /// Ersetzt alle Preislinien. JSON-Array aus `{ id, price, color, style?, width?, label?,
     /// axisLabel?, draggable? }`: `style` ist `solid` (Standard), `dashed` oder `dotted`,
     /// `axisLabel` (Standard `true`) die Marke an der Preisachse, `draggable` erlaubt das
@@ -1531,7 +1627,8 @@ impl WasmChart {
 
     /// Die Indikatorwerte an einer Bar als JSON:
     /// `{ time, crosshair, bar: { open, high, low, close, volume } | null,
-    ///    indicators: [{ id, indicatorId, params, values: [{ label, value, color, kind }] }] }`.
+    ///    indicators: [{ id, indicatorId, params, values: [{ label, value, color, kind }] }],
+    ///    scoreStrip: { time, value, color, min, max } | null, regime: RegimeBand | null }`.
     ///
     /// Ohne `time` gilt die Bar unter dem Fadenkreuz, ohne Fadenkreuz auf dem Chart die letzte
     /// (`crosshair` sagt, welcher Fall es war). Mit `time` die nächstliegende Bar. Die Werte
@@ -1578,6 +1675,8 @@ impl WasmChart {
                 "close": candle.c, "volume": candle.v,
             },
             "indicators": indicators,
+            "scoreStrip": score_json(&self.state, candle.time),
+            "regime": self.state.regime_at(candle.time),
         })
         .to_string()
     }
@@ -1598,11 +1697,25 @@ impl WasmChart {
 
     fn pane_layout_json(&self) -> Vec<serde_json::Value> {
         let indicator_total = pane_height_total(&self.indicator_panes);
+        // Der Score-Streifen nimmt seine feste Höhe vom Preischart und steht zwischen ihm
+        // und den Indikator-Panes; seine Höhe in Pixeln steht als Anteil im Layout.
+        let strip_fraction = self.state.score_strip.as_ref().map_or(0.0, |strip| {
+            strip.height / f64::from(self.state.viewport.dimensions.height).max(1.0)
+        });
         let mut panes = vec![serde_json::json!({
             "id": "main",
             "indicatorId": "price",
-            "heightFraction": (1.0 - indicator_total).max(0.38),
+            "heightFraction": ((1.0 - indicator_total).max(0.38) - strip_fraction).max(0.0),
         })];
+        if let Some(strip) = &self.state.score_strip {
+            panes.push(serde_json::json!({
+                "id": "score-strip",
+                "indicatorId": "score",
+                "heightFraction": strip_fraction,
+                "heightPx": strip.height,
+                "fixed": true,
+            }));
+        }
         panes.extend(
             self.indicator_panes
                 .iter()
@@ -2002,6 +2115,19 @@ impl WasmChart {
 /// Ein leerer String und `{}` bedeuten „Standardparameter"; alles andere muss ein
 /// Objekt aus Zahlen sein — stillschweigend ignorierte Parameter wären schlimmer als
 /// eine Fehlermeldung.
+/// `{ time, value, color, min, max }` des Score-Streifens an der Bar, die `time` enthält.
+fn score_json(state: &ChartState, time: Seconds) -> Option<serde_json::Value> {
+    let strip = state.score_strip.as_ref()?;
+    let reading = state.score_at(time)?;
+    Some(serde_json::json!({
+        "time": reading.time.0,
+        "value": reading.value,
+        "color": reading.color.to_css(),
+        "min": strip.min,
+        "max": strip.max,
+    }))
+}
+
 fn parse_params(params_json: &str) -> Result<HashMap<String, f64>, JsValue> {
     let trimmed = params_json.trim();
     if trimmed.is_empty() {

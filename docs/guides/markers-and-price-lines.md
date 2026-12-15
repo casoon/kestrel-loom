@@ -24,7 +24,8 @@ chart.markers.clear();
   or its close (`at`).
 - `shape` is `arrowUp`, `arrowDown`, `circle` or `square`; every marker is about 10 px, whatever
   the zoom. `color` is a hex value, `#rrggbb` or `#rrggbbaa`.
-- `text` is a short label next to the marker. `id` is yours; the chart does not read it, but
+- `text` is a short label next to the marker. `detail` is a longer, multi-line reason that is not
+  drawn but returned by `markers.at` (see [Explanation layer](../explanation-layer/)). `id` is yours; the chart does not read it, but
   hands it back from `markers.at`.
 - `time` is in Unix seconds. A marker sits on the bar that contains the time, so a time between
   two bars snaps to the earlier one. A time before the first bar, after the end of the last one
@@ -37,7 +38,7 @@ To show a tooltip, ask what is under the pointer:
 canvas.addEventListener('mousemove', (e) => {
   const box = canvas.getBoundingClientRect();
   const hits = chart.markers.at(e.clientX - box.left, e.clientY - box.top);
-  canvas.title = hits.length ? hits[0].text ?? '' : '';
+  canvas.title = hits.length ? hits[0].detail ?? hits[0].text ?? '' : '';
 });
 ```
 

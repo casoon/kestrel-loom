@@ -50,6 +50,8 @@ JSON, `camelCase`. Only `candles` is required.
 | `indicators` | `[{ name, params?, id?, height? }]`; `name` and `params` as in `indicators.add`, `height` the pane share (0–1) |
 | `markers` | as `markers.set` |
 | `priceLines` | as `priceLines.set` (`draggable` is accepted and ignored) |
+| `regime` | as `regime.set` |
+| `scoreStrip` | as `scoreStrip.set` |
 | `tools` | drawings, see below |
 | `visible` | `{ from?, to? }` in seconds, or `{ lastBars }`; default fits all candles |
 
@@ -70,7 +72,7 @@ The price range follows the visible candles (and overlay bands), as in the live 
 const svg = chart.snapshot.svg();
 ```
 
-Same size, range, theme, indicators, drawings, markers and price lines as the canvas shows now,
+Same size, range, theme, indicators, drawings, markers, price lines, regime bands and score strip as the canvas shows now,
 including the crosshair and the scrollbar when they are on. Taking a snapshot does not cost the canvas a frame.
 
 ## Rust

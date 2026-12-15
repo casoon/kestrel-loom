@@ -27,8 +27,8 @@ use serde::Deserialize;
 
 use crate::core::{
     next_pane_id, normalize_pane_heights, render_chart, update_indicator_panes, Candle, ChartState,
-    IndicatorPane, Marker, Palette, PriceLine, RenderExtras, Seconds, TimeRange, Timeframe,
-    DEFAULT_PANE_FRACTION,
+    IndicatorPane, Marker, Palette, PriceLine, RegimeBand, RenderExtras, ScoreStrip, Seconds,
+    TimeRange, Timeframe, DEFAULT_PANE_FRACTION,
 };
 use crate::primitives::CandleStyle;
 use crate::rendering::SvgRenderer;
@@ -79,6 +79,14 @@ pub struct SnapshotSpec {
     pub markers: Vec<Marker>,
     #[serde(default)]
     pub price_lines: Vec<PriceLine>,
+    /// Regime-Bänder hinter den Kerzen: `{ from, to, kind, color?, label? }`, Zeit in
+    /// Sekunden, `to` ausschließlich.
+    #[serde(default)]
+    pub regime: Vec<RegimeBand>,
+    /// Score-Streifen unter dem Preischart: `{ values: [{ time, value }], min, max,
+    /// colors?, height? }`.
+    #[serde(default)]
+    pub score_strip: Option<ScoreStrip>,
     /// Zeichnungen; Zeit in Sekunden.
     #[serde(default)]
     pub tools: Vec<ToolSpec>,
@@ -187,7 +195,7 @@ pub struct SnapshotScene {
 impl SnapshotScene {
     /// Baut den Zustand aus der Beschreibung auf, in der Reihenfolge, in der auch die
     /// Browser-Fassade ihn aufbaut: Kerzen, Optionen, Indikatoren, Ausschnitt,
-    /// Zeichnungen, Marker, Preislinien.
+    /// Zeichnungen, Marker, Preislinien, Regime, Score-Streifen.
     pub fn build(spec: &SnapshotSpec, width: u32, height: u32) -> Result<Self, String> {
         if width == 0 || height == 0 {
             return Err("Bildgröße muss größer als 0 sein".to_string());
@@ -254,6 +262,8 @@ impl SnapshotScene {
         }
         state.set_markers(spec.markers.clone());
         state.set_price_lines(spec.price_lines.clone())?;
+        state.set_regime(spec.regime.clone())?;
+        state.set_score_strip(spec.score_strip.clone())?;
 
         Ok(Self {
             state,

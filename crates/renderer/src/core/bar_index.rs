@@ -81,6 +81,26 @@ impl BarIndex {
         (time.get() < self.times[index].get() + self.bar_duration_secs).then_some(index)
     }
 
+    /// Die Bars, die das halboffene Zeitfenster `[from, to)` berühren, als `(erste,
+    /// letzte)`. Teilweise überdeckte Bars zählen mit — ein Fenster rastet auf die
+    /// Bars ein, die es enthalten. Fällt `to` genau auf den Beginn einer Bar, gehört
+    /// sie nicht mehr dazu, damit sich aneinandergrenzende Fenster nicht überlappen.
+    /// Ist `to <= from`, gilt der Zeitpunkt `from` allein. `None`, wenn das Fenster
+    /// keine Bar berührt (vor den Daten, dahinter, in einer Handelspause).
+    pub fn indices_overlapping(&self, from: Seconds, to: Seconds) -> Option<(usize, usize)> {
+        let to = if to > from {
+            to
+        } else {
+            Seconds::new(from.get().saturating_add(1))
+        };
+        let duration = self.bar_duration_secs;
+        let first = self
+            .times
+            .partition_point(|t| t.get().saturating_add(duration) <= from.get());
+        let end = self.times.partition_point(|t| *t < to);
+        (first < end).then(|| (first, end - 1))
+    }
+
     /// Zeitstempel eines Index — O(1).
     pub fn index_to_time(&self, index: usize) -> Option<Seconds> {
         self.times.get(index).copied()
