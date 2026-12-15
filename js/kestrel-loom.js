@@ -81,6 +81,14 @@ export const snapshot = {
  *   für Seiten, die scrollen: nur ⌘/Strg, Pinch und waagrechtes Wischen gehören dem
  *   Chart, senkrechtes Wischen scrollt die Seite. Auf den Achsen verbraucht der Chart
  *   das Rad in beiden Modi (Preisachse: Preis skalieren, Zeitachse: Zeit skalieren).
+ * @param {boolean|object} [options.a11y=true]  Zugänglichkeit aus dem Chart-Zustand: der
+ *   Canvas bekommt `role="img"`, ein `aria-label` mit einer Zeile Zusammenfassung und ein
+ *   `aria-describedby` auf ein visuell verstecktes Element mit der ausführlichen
+ *   Beschreibung (`describe()`). Aktualisiert wird entprellt, nachdem sich die Ansicht
+ *   beruhigt hat — nie je Frame. `false` schaltet es ab. Als Objekt:
+ *   `{ lang?: 'en'|'de', instrument?: string, table?: boolean | { maxRows?: number } }`;
+ *   `table` legt zusätzlich eine versteckte Datentabelle der sichtbaren Bars an
+ *   (Standard `maxRows` 50). `lang` folgt sonst `<html lang>`, Standard `'en'`.
  */
 export async function createChart(canvas, options = {}) {
   const {
@@ -91,6 +99,7 @@ export async function createChart(canvas, options = {}) {
     autoInput = true,
     autoRender = true,
     wheel = 'chart',
+    a11y = true,
   } = options;
 
   await init();
@@ -372,7 +381,8 @@ export async function createChart(canvas, options = {}) {
     // Tasten gelten nur, solange der Chart den Fokus hat. Am Fenster hängend
     // verschoben die Pfeiltasten den Chart auch beim Tippen in einem Eingabefeld.
     if (!canvas.hasAttribute('tabindex')) canvas.tabIndex = 0;
-    canvas.style.outline = 'none';
+    // Kein `outline: none`: wer mit der Tastatur auf den Chart kommt, muss den Fokus sehen
+    // (`:focus-visible` zeigt ihn nicht nach einem Mausklick).
     const chartKeys = new Set([
       'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', '+', '=', '-', '_', 'Home', 'h',
       // Werkzeuge: Esc bricht das Setzen ab, Entf löscht die Auswahl.
@@ -412,7 +422,140 @@ export async function createChart(canvas, options = {}) {
   // Die Schleife läuft nur, solange es etwas zu tun gibt: nach einer Eingabe oder
   // einem API-Aufruf ein Frame, während eines Nachlaufs so lange, wie er sich
   // bewegt. Ein unberührter Chart fordert keine Frames an.
-  const draw = () => chart.render();
+  // Zugänglichkeit: Text und Tabelle kommen aus dem Kern, nicht aus dem DOM. Geschrieben
+  // wird entprellt, erst wenn die Ansicht zur Ruhe gekommen ist, und nur, wenn sich der
+  // Text geändert hat — die Schleife schläft dabei weiter, es gibt keinen Zeitgeber im
+  // Leerlauf, nur einen einzelnen nach dem letzten gezeichneten Frame.
+  const A11Y_DELAY_MS = 400;
+  const a11yOptions = {
+    enabled: a11y !== false,
+    lang: undefined,
+    instrument: undefined,
+    table: false,
+    maxRows: 50,
+    ...(a11y && typeof a11y === 'object' ? a11y : {}),
+  };
+  let a11yTimer = null;
+  let a11yNodes = null; // { box, summary, table, previous }
+  let a11yLast = '';
+  const a11yLang = (lang) => {
+    const tag = (lang ?? a11yOptions.lang ?? document.documentElement.lang ?? '')
+      .toString()
+      .toLowerCase();
+    return tag.startsWith('de') ? 'de' : 'en';
+  };
+  const describeText = ({ lang, instrument, short = false } = {}) =>
+    chart.getDescription(a11yLang(lang), instrument ?? a11yOptions.instrument ?? undefined, short);
+  const tableData = ({ maxRows, lang } = {}) =>
+    parse(chart.getDataTable(Math.max(0, Math.trunc(maxRows ?? a11yOptions.maxRows)), a11yLang(lang)), {
+      columns: [],
+      rows: [],
+      total: 0,
+      truncated: false,
+    });
+  function a11yAttach() {
+    if (!a11yOptions.enabled || a11yNodes) return;
+    const id = `kestrel-loom-desc-${Math.random().toString(36).slice(2, 8)}`;
+    const box = document.createElement('div');
+    // Visuell versteckt, für Hilfstechnik lesbar. Über das CSSOM gesetzt: ein
+    // `style`-Attribut verböte eine strenge CSP.
+    box.style.cssText =
+      'position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);clip-path:inset(50%);white-space:nowrap;border:0';
+    const summary = document.createElement('p');
+    summary.id = id;
+    box.append(summary);
+    let table = null;
+    if (a11yOptions.table) {
+      table = document.createElement('table');
+      box.append(table);
+    }
+    canvas.after(box);
+    a11yNodes = {
+      box,
+      summary,
+      table,
+      previous: {
+        role: canvas.getAttribute('role'),
+        label: canvas.getAttribute('aria-label'),
+        describedby: canvas.getAttribute('aria-describedby'),
+      },
+    };
+    canvas.setAttribute('role', 'img');
+    canvas.setAttribute('aria-describedby', id);
+  }
+  function a11yDetach() {
+    clearTimeout(a11yTimer);
+    a11yTimer = null;
+    if (!a11yNodes) return;
+    const { box, previous } = a11yNodes;
+    box.remove();
+    for (const [name, value] of [
+      ['role', previous.role],
+      ['aria-label', previous.label],
+      ['aria-describedby', previous.describedby],
+    ]) {
+      if (value === null) canvas.removeAttribute(name);
+      else canvas.setAttribute(name, value);
+    }
+    a11yNodes = null;
+    a11yLast = '';
+  }
+  function a11yRefresh() {
+    a11yTimer = null;
+    if (!a11yNodes) return;
+    const label = describeText({ short: true });
+    const text = describeText();
+    const table = a11yNodes.table ? tableData() : null;
+    const signature = `${label}\n${text}\n${table ? JSON.stringify(table) : ''}`;
+    if (signature === a11yLast) return;
+    a11yLast = signature;
+    canvas.setAttribute('aria-label', label);
+    a11yNodes.summary.textContent = text;
+    if (table) {
+      const el = a11yNodes.table;
+      const caption = document.createElement('caption');
+      caption.textContent = table.truncated
+        ? a11yLang() === 'de'
+          ? `Sichtbare Bars (die jüngsten ${table.rows.length} von ${table.total})`
+          : `Visible bars (the latest ${table.rows.length} of ${table.total})`
+        : a11yLang() === 'de'
+          ? 'Sichtbare Bars'
+          : 'Visible bars';
+      const head = document.createElement('tr');
+      for (const column of table.columns) {
+        const th = document.createElement('th');
+        th.scope = 'col';
+        th.textContent = column;
+        head.append(th);
+      }
+      const thead = document.createElement('thead');
+      thead.append(head);
+      const tbody = document.createElement('tbody');
+      for (const cells of table.rows) {
+        const tr = document.createElement('tr');
+        cells.forEach((cell, i) => {
+          const td = document.createElement(i === 0 ? 'th' : 'td');
+          if (i === 0) td.scope = 'row';
+          td.textContent = cell;
+          tr.append(td);
+        });
+        tbody.append(tr);
+      }
+      el.replaceChildren(caption, thead, tbody);
+    }
+  }
+  function scheduleA11y() {
+    if (!a11yNodes) return;
+    clearTimeout(a11yTimer);
+    a11yTimer = setTimeout(a11yRefresh, A11Y_DELAY_MS);
+  }
+  a11yAttach();
+  teardown.push(a11yDetach);
+
+  const draw = () => {
+    chart.render();
+    scheduleA11y();
+  };
   const loop = () => {
     frame = null;
     if (!running) return;
@@ -428,6 +571,7 @@ export async function createChart(canvas, options = {}) {
   if (autoRender) {
     running = true;
     wake();
+    scheduleA11y();
   } else {
     draw();
   }
@@ -797,10 +941,54 @@ export async function createChart(canvas, options = {}) {
       svg: () => chart.snapshotSvg(),
     },
 
+    /**
+     * Teilbarer Zustand ohne Daten. `export()` liefert JSON (Schema 2): `{ v: 2, view,
+     * indicators, tools, markers, priceLines, theme, palette? }` — Felder in
+     * `docs/reference/api.mdx`. `import(json)` nimmt Schema 2 (auch nur Teile, etwa nur
+     * `indicators`) und das frühere Format mit Kerzen; ein String oder ein Objekt. Ein
+     * Fehler ändert nichts. Erst die Kerzen setzen (`data.set`), dann importieren: der
+     * Zeitbereich bezieht sich auf sie. `toUrl()` ist die kurze Linkform (Base64url ohne `#`,
+     * für `location.hash`), `fromUrl(text)` liest sie. Während eines Replays liefert
+     * `export()` den Zustand ohne `view.range`, `import` und `fromUrl` werfen.
+     */
     state: {
       export: () => chart.exportState(),
-      import: (json) => chart.importState(json),
+      import: (json) => chart.importState(typeof json === 'string' ? json : JSON.stringify(json)),
+      toUrl: () => chart.exportStateUrl(),
+      fromUrl: (text) => chart.importStateUrl(String(text).replace(/^#/, '').replace(/^s=/, '')),
     },
+
+    /**
+     * Zugänglichkeit: `set({ lang?, instrument?, table? })` ändert die Angaben der
+     * Beschreibung, `refresh()` schreibt sie sofort statt entprellt.
+     */
+    a11y: {
+      set: (opts = {}) => {
+        Object.assign(a11yOptions, opts);
+        if (!a11yNodes && a11yOptions.enabled) a11yAttach();
+        a11yLast = '';
+        a11yRefresh();
+      },
+      refresh: () => {
+        clearTimeout(a11yTimer);
+        a11yRefresh();
+      },
+    },
+
+    /**
+     * Der sichtbare Ausschnitt als Text, aus dem Zustand gerechnet: Zeitraum, Eröffnung und
+     * Schluss, Hoch und Tief mit Zeit, Änderung in Prozent, Trend (aufwärts, abwärts,
+     * seitwärts), Indikatoren mit ihrem letzten Wert, Zahl der Marker und Preislinien im Bild.
+     * `{ lang: 'en'|'de', instrument?, short? }`; `short` ist eine Zeile.
+     */
+    describe: (opts) => describeText(opts),
+
+    /**
+     * Die sichtbaren Bars als Tabelle: `{ columns, rows, total, truncated }` — Zeit, O, H, L, C,
+     * Volumen und eine Spalte je Indikatorlinie; Zellen sind formatierter Text, `rows` die
+     * jüngsten `maxRows` (Standard 50, älteste zuerst).
+     */
+    dataTable: (opts) => tableData(opts),
 
     /**
      * Ruft `cb({ time, bar, indicators })`, sobald die Bar unter dem Fadenkreuz wechselt
@@ -881,7 +1069,7 @@ export async function createChart(canvas, options = {}) {
     priceLines: ['get'],
     compare: ['all'],
     replay: ['state'],
-    state: ['export'],
+    state: ['export', 'toUrl'],
   };
   for (const [name, group] of Object.entries(api)) {
     if (group === raw || typeof group !== 'object') continue;

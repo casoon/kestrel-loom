@@ -11,6 +11,8 @@ This file was started after 0.1.0; the entries for 0.2.0 are drawn from the git 
 
 ### Added
 
+- **Accessibility:** `createChart(canvas, { a11y })` (on by default) gives the canvas `role="img"`, an `aria-label` with a one-line summary and an `aria-describedby` to a visually hidden description of the visible range, rewritten after the view has settled (debounced, no per-frame DOM writes); `a11y: { table: true }` adds a hidden data table; see the accessibility guide.
+- **Accessibility:** `describe({ lang, instrument, short })` returns a deterministic English or German summary computed from the chart state (span, open, close, high and low with times, change, trend, indicator values, markers and price lines in view); `dataTable({ maxRows, lang })` returns the visible bars with one column per indicator line. The façade has `getDescription` and `getDataTable`.
 - **Crosshair:** boxes with the price on the price axis (on the scale of the indicator pane when the pointer is over one) and with date and time under the time axis, in the chart's timezone.
 - **Indicators:** an indicator can be added several times (EMA 20 and EMA 50): `indicators.add(name, params?, { id }?)` returns the id of the new instance, `pane-{name}` for the first and `pane-{name}-2`, `-3`, … for further ones; `remove`, `height` and `lines()` work per id, and every overlay instance gets its own color slot.
 - **Indicators:** `indicators.valuesAt(time?)` returns the values of every instance on the bar under the crosshair, the last bar or the bar nearest to `time`, in the colors they are drawn in.
@@ -32,6 +34,8 @@ This file was started after 0.1.0; the entries for 0.2.0 are drawn from the git 
 - **Pages:** the footer links the matching CASOON service page.
 - **Pages:** the demo has a Replay group in the toolbar: start at the last bar the pointer touched or 100 bars back, step, back, play and pause at 1×, 5× or 20×, stop; the status line shows the replay time and the bars left.
 - **Pages:** the demo has an Explain switch that shows the explanation layer from a simple heuristic computed in the page: regime bands from the efficiency ratio and slope, a momentum score strip, and EMA crossover markers whose reason appears in a tooltip.
+- **Pages:** the demo has a Copy link button: the indicators, drawings, view switches, timeframe, markers and price lines go into the address as `#s=…`, and opening such an address restores them; a bad link is ignored with a message in the status line.
+- **Pages:** the demo has a Data table disclosure under the chart that lists the bars in view with the values of the active indicators, in English or German.
 - **Panes:** the separator between the price chart and the first indicator pane, and between indicator panes, can be dragged to resize them; the cursor is `row-resize` over it, and a double click restores the default heights. A pane keeps at least 56 px and the panes take at most 62 % of the chart.
 - **Price lines:** `priceLines.set(list)` draws horizontal lines (`solid`, `dashed`, `dotted`) with a label and a box on the price axis, outside auto-scale; `update`, `remove`, `clear` and `get` edit them. A `draggable` line moves vertically, with the magnet, and `onPriceLineDrag(cb)` reports `{ id, price, phase }`.
 - **Price scale:** `view.priceFormat({ decimals?, tickSize? })` sets the price format of an instrument for every price label (axis, crosshair, last price, price lines); `tickSize` (e.g. `0.25`) snaps ticks and labels to multiples, `null` is automatic. Core type `PriceFormat`; see the API reference.
@@ -44,6 +48,8 @@ This file was started after 0.1.0; the entries for 0.2.0 are drawn from the git 
 - **Score strip:** `scoreStrip.set({ values, min, max, colors?, height? })` draws a thin pane between the price chart and the indicator panes with one cell per bar on a diverging color scale; `scoreStrip.at(time)`, the crosshair box, `valuesAt` and `onCrosshair` report the value. Indicator panes and separators keep their geometry.
 - **Snapshots:** `kestrel_loom::snapshot::render_svg(spec, width, height)` renders a chart to a standalone SVG without a browser, through a new `SvgRenderer` that follows the canvas renderer; see the snapshots guide.
 - **Snapshots:** the snapshot description has `regime` and `scoreStrip` fields, and `chart.snapshot.svg()` draws regime bands and the score strip.
+- **State:** `state.export()` writes schema 2: `{ v: 2, view, indicators, tools, markers, priceLines, theme, palette? }`, the setup of a chart without its candles; `state.import()` takes schema 2, whole or in part (only `indicators`, say), and the earlier format; unknown fields and invalid values throw and change nothing. See the API reference.
+- **State:** `state.toUrl()` and `state.fromUrl(text)` give a compact link form (shortened keys, Base64url, no dependency); the façade has `exportStateUrl` and `importStateUrl`.
 - **Time axis:** a swipe (horizontal or vertical), a pinch or a drag on the time axis scales the width, anchored at the latest visible bar; a double click fits the view; the cursor is `ew-resize` over it.
 - **Time axis:** `view.timeframe(tf)` switches the bar duration at runtime; it used to be fixed when the chart was created.
 - **Tools:** `tools.arm(kind)` places a drawing with the mouse (`trend`, `hline`, `vline`, `rect`, `fib`, `ellipse`, `text`): a preview follows the pointer between clicks, the magnet applies, Esc cancels, `tools.arm(null)` disarms and the chart does not pan meanwhile. `tools.armed()` reports the armed tool and its placed clicks.
@@ -52,6 +58,7 @@ This file was started after 0.1.0; the entries for 0.2.0 are drawn from the git 
 
 ### Changed
 
+- **Accessibility:** the wrapper no longer sets `outline: none` on the focusable canvas, so keyboard users see where the focus is.
 - **Dependencies:** kestrel-chartkit is pinned to v0.53.0 (from v0.35.0); the indicator list offers only indicators that are fed by bars.
 - **Indicators:** `indicators.add` returns the instance id for overlays too (it used to return `''`), and adding the same indicator again creates a second instance instead of replacing the first; pass `{ id }` to replace.
 - **Indicators:** the line palette has eight colors per theme instead of four, and the n-th overlay starts at color n, so EMA and SMA no longer share their first color; pane indicators keep their colors.
@@ -68,6 +75,7 @@ This file was started after 0.1.0; the entries for 0.2.0 are drawn from the git 
 - **Price scale:** auto-scaling includes overlay indicators (Bollinger, Keltner, Supertrend, Donchian), so their bands are no longer clipped.
 - **Price scale:** the price range follows the bars in view while zooming, panning or scrolling, as long as the price axis is not locked; dragging the chart vertically or scaling the price axis locks it, a double click or `view.resetPriceScale()` releases it.
 - **Price scale:** the crosshair box, the last-price box and the price-line boxes use the precision of the loaded data (the most decimals in the OHLC values, up to 8) instead of the decimals of the axis ticks, so a crosshair at 105.37 no longer reads 105 when the ticks are whole numbers; axis labels keep the decimals of the tick spacing, never fewer than needed to tell neighbouring ticks apart.
+- **State:** **behaviour change:** `state.export()` no longer contains the candles or the `version`, `timestamp` and `viewport` fields of the earlier format; it carries the chart's setup instead. Code that used the export to move candles keeps them with `data.all()`. `state.import()` still reads the earlier format. During a replay, `export()` leaves out `view.range` and `import()` throws.
 - **Tools:** the undo history lives in the core instead of the WASM façade, and generated tool ids skip ids that exist, so placing after an undo no longer replaces a drawing.
 - **Rendering:** the canvas renderer sets fill, stroke and font only when they change, which shortens each frame.
 

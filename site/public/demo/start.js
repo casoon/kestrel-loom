@@ -47,6 +47,12 @@ const L = de
       replayEnded: 'Replay beendet, alle Bars sind wieder da.',
       running: (b, c, f) => `Läuft: ${b} Bars, ${c} Indikatoren in ${f} Familien aus kestrel-chartkit.`,
       failed: (e) => `Der Chart konnte nicht starten: ${e}`,
+      linkCopied: 'Link kopiert. Er stellt Indikatoren, Zeichnungen, Ansicht und Zeitrahmen wieder her.',
+      linkInBar: 'Der Link steht in der Adresszeile; das Kopieren ging nicht.',
+      linkRestored: 'Zustand aus dem Link wiederhergestellt.',
+      linkIgnored: (e) => `Der Link im Adressfeld wurde ignoriert: ${e}`,
+      tableCaption: (shown, total) =>
+        shown < total ? `Sichtbare Bars (die jüngsten ${shown} von ${total})` : `Sichtbare Bars (${total})`,
       hints: {
         trend: ['Anfang der Trendlinie anklicken.', 'Ende anklicken.'],
         fib: ['Anfang der Bewegung anklicken.', 'Ende anklicken.'],
@@ -98,6 +104,12 @@ const L = de
       replayEnded: 'Replay ended, all bars are back.',
       running: (b, c, f) => `Running: ${b} bars, ${c} indicators in ${f} families from kestrel-chartkit.`,
       failed: (e) => `The chart could not start: ${e}`,
+      linkCopied: 'Link copied. It restores indicators, drawings, view and timeframe.',
+      linkInBar: 'The link is in the address bar; copying did not work.',
+      linkRestored: 'State restored from the link.',
+      linkIgnored: (e) => `The link in the address bar was ignored: ${e}`,
+      tableCaption: (shown, total) =>
+        shown < total ? `Visible bars (the latest ${shown} of ${total})` : `Visible bars (${total})`,
       hints: {
         trend: ['Click the start of the trend line.', 'Click its end.'],
         fib: ['Click the start of the swing.', 'Click its end.'],
@@ -199,7 +211,14 @@ const timeText = (t) =>
   new Date(t * 1000).toISOString().replace('T', ' ').slice(0, 16) + ' UTC';
 
 try {
-  const chart = await createChart(canvas, { timeframe: '5m', dark: isDark(), palette: palette() });
+  // `a11y`: the wrapper labels the canvas and keeps a hidden description of the visible range
+  // up to date; the language follows <html lang>.
+  const chart = await createChart(canvas, {
+    timeframe: '5m',
+    dark: isDark(),
+    palette: palette(),
+    a11y: { instrument: 'LOOM/DEMO' },
+  });
   chart.view.scrollbar(true);
   chart.view.rightOffset(4);
 
@@ -837,16 +856,140 @@ try {
     });
   }
 
+  // --- Data table --------------------------------------------------------------------
+
+  // The bars in view, from chart.dataTable(). Built only while the disclosure is open and
+  // after the view has settled: no work per frame.
+  const tableBox = $('demo-table-box');
+  const tableEl = $('demo-table');
+  let tableTimer = null;
+  const renderTable = () => {
+    tableTimer = null;
+    if (!tableBox.open) return;
+    const data = chart.dataTable({ maxRows: 100 });
+    const caption = document.createElement('caption');
+    caption.textContent = L.tableCaption(data.rows.length, data.total);
+    const head = document.createElement('tr');
+    for (const column of data.columns) {
+      const th = document.createElement('th');
+      th.scope = 'col';
+      th.textContent = column;
+      head.append(th);
+    }
+    const thead = document.createElement('thead');
+    thead.append(head);
+    const tbody = document.createElement('tbody');
+    for (const cells of data.rows) {
+      const tr = document.createElement('tr');
+      cells.forEach((cell, i) => {
+        const td = document.createElement(i === 0 ? 'th' : 'td');
+        if (i === 0) td.scope = 'row';
+        td.textContent = cell;
+        tr.append(td);
+      });
+      tbody.append(tr);
+    }
+    tableEl.replaceChildren(caption, thead, tbody);
+  };
+  const scheduleTable = () => {
+    if (!tableBox.open) return;
+    clearTimeout(tableTimer);
+    tableTimer = setTimeout(renderTable, 300);
+  };
+  tableBox.addEventListener('toggle', () => (tableBox.open ? renderTable() : clearTimeout(tableTimer)));
+  // Pan, zoom and keys on the canvas, and every toolbar or panel action, may change the view.
+  for (const type of ['pointerup', 'wheel', 'keyup', 'touchend', 'dblclick']) {
+    canvas.addEventListener(type, scheduleTable, { passive: true });
+  }
+  workspace.addEventListener('click', scheduleTable);
+  workspace.addEventListener('change', scheduleTable);
+
+  // --- Link ----------------------------------------------------------------------------
+
+  // `#s=<state>`: chart.state.toUrl(), the state without bars. Restored on load after the
+  // bars of its timeframe are in; a bad hash is ignored with a message.
+  const hashState = () => (location.hash.startsWith('#s=') ? location.hash.slice(3) : null);
+  const flip = (name, on) => {
+    const input = toggleInput(name);
+    if (input) input.checked = on;
+  };
+  // Bring the page's own bookkeeping (indicator list, switches, buttons) in line with the chart.
+  const syncFromChart = () => {
+    const state = JSON.parse(chart.state.export());
+    active.clear();
+    for (const ind of state.indicators ?? []) {
+      const entry = byName.get(ind.name);
+      if (!entry) continue;
+      active.set(ind.id, {
+        name: ind.name,
+        params: { ...Object.fromEntries(entry.params.map((p) => [p.name, p.default])), ...ind.params },
+      });
+    }
+    const view = state.view ?? {};
+    flip('volume', !!view.volume);
+    flip('scrollbar', !!view.scrollbar);
+    flip('log', !!view.logScale);
+    flip('lock', !!view.priceLocked);
+    flip('artifacts', !!view.artifacts);
+    flip('magnet', view.magnet !== undefined && view.magnet !== 'off');
+    positionOn = (state.priceLines ?? []).some((l) => l.id === 'entry');
+    signalsOn = (state.markers ?? []).length > 0;
+    flip('position', positionOn);
+    flip('signals', signalsOn);
+    press('[data-tf]', document.querySelector(`[data-tf="${view.timeframe}"]`));
+    press('[data-style]', document.querySelector(`[data-style="${view.candleStyle}"]`));
+    refresh();
+    if (positionOn) showPosition();
+  };
+  $('demo-copy-link').addEventListener('click', async () => {
+    const link = new URL(location.href);
+    link.hash = `s=${chart.state.toUrl()}`;
+    history.replaceState(null, '', link);
+    try {
+      await navigator.clipboard.writeText(link.href);
+      status.textContent = L.linkCopied;
+    } catch {
+      status.textContent = L.linkInBar;
+    }
+  });
+
   // --- Start -------------------------------------------------------------------------
 
+  // A link brings its timeframe: read it first (a bad link is ignored later, with a message),
+  // load that series, then lay the state over the bars.
+  const linked = hashState();
+  if (linked) {
+    try {
+      chart.state.fromUrl(linked);
+      const wanted = chart.view.timeframe();
+      if (SECONDS[wanted]) tf = wanted;
+    } catch {
+      // reported below
+    }
+  }
   loadBars();
-  for (const [name, params] of PRESETS.trend.indicators) addIndicator(name, params);
-  refresh();
+  let startMessage = null;
+  let restored = false;
+  if (linked !== null) {
+    try {
+      chart.state.fromUrl(linked);
+      syncFromChart();
+      restored = true;
+      startMessage = L.linkRestored;
+    } catch (err) {
+      // An import changes nothing when it fails: the page starts as without a link.
+      startMessage = L.linkIgnored(err);
+    }
+  }
+  if (!restored) {
+    for (const [name, params] of PRESETS.trend.indicators) addIndicator(name, params);
+    refresh();
+  }
 
   for (const el of all('#demo-workspace button, #demo-workspace input')) el.disabled = false;
   workspace.dataset.ready = 'true';
   syncReplay();
-  status.textContent = L.running(bars.length, catalog.length, families.size);
+  status.textContent = startMessage ?? L.running(bars.length, catalog.length, families.size);
 } catch (err) {
   status.textContent = L.failed(err);
   console.error(err);

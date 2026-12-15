@@ -731,22 +731,89 @@ impl WasmChart {
         }
     }
 
-    /// Export chart state to JSON
+    /// Der teilbare Zustand als JSON (Schema 2): Ansicht, Indikatoren, Zeichnungen, Marker,
+    /// Preislinien, Theme und Palette — ohne Kerzen. Während eines Replays ohne
+    /// `view.range`.
     #[wasm_bindgen(js_name = exportState)]
     pub fn export_state(&self) -> Result<String, JsValue> {
-        self.state
-            .export()
+        kestrel_loom::state::shared::export(&self.state, &self.indicator_panes, self.embedder())
             .map_err(|e| JsValue::from_str(&format!("Export error: {}", e)))
     }
 
-    /// Import chart state from JSON
+    /// Liest einen Zustand (Schema 2, oder den früheren Export mit Kerzen). Ganz oder gar
+    /// nicht; während eines Replays ein Fehler.
     #[wasm_bindgen(js_name = importState)]
     pub fn import_state(&mut self, json: &str) -> Result<(), JsValue> {
-        self.state
-            .import(json)
-            .map_err(|e| JsValue::from_str(&format!("Import error: {}", e)))?;
+        let mut embedder = self.embedder();
+        kestrel_loom::state::shared::import(
+            &mut self.state,
+            &mut self.indicator_panes,
+            &mut embedder,
+            json,
+        )
+        .map_err(|e| JsValue::from_str(&format!("Import error: {}", e)))?;
+        self.event_handler.set_wheel_mode(embedder.wheel);
+        self.draw_indicator_artifacts = embedder.artifacts;
+        self.footprint_enabled =
+            self.state.options.candle_style == kestrel_loom::primitives::CandleStyle::Footprint;
         self.state.mark_dirty();
         Ok(())
+    }
+
+    /// Der Zustand als kurzer Link-Text (Base64url, ohne `#`), für `location.hash`.
+    #[wasm_bindgen(js_name = exportStateUrl)]
+    pub fn export_state_url(&self) -> Result<String, JsValue> {
+        let json = self.export_state()?;
+        kestrel_loom::state::shared::to_url(&json)
+            .map_err(|e| JsValue::from_str(&format!("Export error: {}", e)))
+    }
+
+    /// Liest einen Link-Text von `exportStateUrl`.
+    #[wasm_bindgen(js_name = importStateUrl)]
+    pub fn import_state_url(&mut self, text: &str) -> Result<(), JsValue> {
+        let json = kestrel_loom::state::shared::from_url(text)
+            .map_err(|e| JsValue::from_str(&format!("Import error: {}", e)))?;
+        self.import_state(&json)
+    }
+
+    /// Text zum sichtbaren Ausschnitt für Screenreader. `lang`: `"en"` oder `"de"`;
+    /// `instrument` der Name des Instruments, falls bekannt; `short` für eine Zeile.
+    #[wasm_bindgen(js_name = getDescription)]
+    pub fn get_description(
+        &mut self,
+        lang: &str,
+        instrument: Option<String>,
+        short: bool,
+    ) -> Result<String, JsValue> {
+        let lang = parse_lang(lang)?;
+        update_indicator_panes(&mut self.indicator_panes, self.state.candles());
+        let detail = if short {
+            kestrel_loom::core::Detail::Short
+        } else {
+            kestrel_loom::core::Detail::Full
+        };
+        Ok(kestrel_loom::core::describe_chart(
+            &self.state,
+            &self.indicator_panes,
+            instrument.as_deref(),
+            lang,
+            detail,
+        ))
+    }
+
+    /// Die sichtbaren Bars als Tabelle: `{ columns, rows, total, truncated }`, höchstens
+    /// `max_rows` Zeilen (die jüngsten).
+    #[wasm_bindgen(js_name = getDataTable)]
+    pub fn get_data_table(&mut self, max_rows: u32, lang: &str) -> Result<String, JsValue> {
+        let lang = parse_lang(lang)?;
+        update_indicator_panes(&mut self.indicator_panes, self.state.candles());
+        let table = kestrel_loom::core::data_table(
+            &self.state,
+            &self.indicator_panes,
+            max_rows as usize,
+            lang,
+        );
+        serde_json::to_string(&table).map_err(|e| JsValue::from_str(&e.to_string()))
     }
 
     /// Zeichnet einen Frame auf den angehängten Canvas.
@@ -2110,6 +2177,11 @@ impl WasmChart {
     }
 }
 
+fn parse_lang(tag: &str) -> Result<kestrel_loom::core::Lang, JsValue> {
+    kestrel_loom::core::Lang::parse(tag)
+        .ok_or_else(|| JsValue::from_str(&format!("Unbekannte Sprache: {tag} (en oder de)")))
+}
+
 /// Parst `{"rsi_len": 14}` in die Parameterform von `kestrel-chartkit`.
 ///
 /// Ein leerer String und `{}` bedeuten „Standardparameter"; alles andere muss ein
@@ -2140,4 +2212,14 @@ fn parse_params(params_json: &str) -> Result<HashMap<String, f64>, JsValue> {
 /// Liest ein Palette-Objekt aus JSON; unbekannte Felder und ungültige Farben sind Fehler.
 pub fn parse_palette(json: &str) -> Result<kestrel_loom::core::Palette, String> {
     kestrel_loom::core::Palette::from_json(json)
+}
+
+impl WasmChart {
+    /// Einstellungen, die der Chart-Zustand nicht trägt, für den Export.
+    fn embedder(&self) -> kestrel_loom::state::shared::Embedder {
+        kestrel_loom::state::shared::Embedder {
+            wheel: self.event_handler.wheel_mode(),
+            artifacts: self.draw_indicator_artifacts,
+        }
+    }
 }

@@ -219,6 +219,11 @@ impl EventHandler {
         self.touch_vy = 0.0;
     }
 
+    /// Wem das Rad über dem Plot gehört.
+    pub fn wheel_mode(&self) -> WheelMode {
+        self.wheel_mode
+    }
+
     /// Stellt ein, wem das Rad über dem Plot gehört.
     pub fn set_wheel_mode(&mut self, mode: WheelMode) {
         self.wheel_mode = mode;

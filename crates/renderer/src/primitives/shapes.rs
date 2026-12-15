@@ -45,6 +45,20 @@ impl CandleStyle {
             _ => return None,
         })
     }
+
+    /// Der Name, den [`CandleStyle::parse`] wieder liest.
+    pub fn name(&self) -> String {
+        match self {
+            CandleStyle::Candlestick => "candlestick".into(),
+            CandleStyle::OHLC => "ohlc".into(),
+            CandleStyle::Hollow => "hollow".into(),
+            CandleStyle::Line => "line".into(),
+            CandleStyle::Area => "area".into(),
+            CandleStyle::Footprint => "footprint".into(),
+            CandleStyle::HeikinAshi => "heikinashi".into(),
+            CandleStyle::Renko { brick_size } => format!("renko:{brick_size}"),
+        }
+    }
 }
 
 /// Line style enumeration
