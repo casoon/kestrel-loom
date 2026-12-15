@@ -11,6 +11,12 @@ This file was started after 0.1.0; the entries for 0.2.0 are drawn from the git 
 
 ### Added
 
+- **Indicators:** `indicators.visible(id, on)` hides or shows an instance: a hidden one is not drawn, takes no height, does not count for the price auto-scale and is left out of `valuesAt`, the crosshair values and `describe()`, but keeps computing so showing it again is instant. `lines()` reports `visible` per instance.
+- **Indicators:** `indicators.move(id, toIndex)` reorders instances: the draw order for overlays (later on top) and the vertical order for own panes; `lines()` lists them in the current order.
+- **Indicators:** the shared state keeps the order and the hidden flag of every instance (`hidden`, `colorSlot`); states without them still import as visible.
+- **Demo:** each legend row has hide, settings and remove buttons on hover or focus; the settings popover offers all parameters, move up and down, hide, duplicate and remove.
+- **Demo:** the "Indicators on the chart" list is the first section of the side panel and mirrors the legend controls in the same order; a shared link restores visibility and order.
+
 - **Accessibility:** `createChart(canvas, { a11y })` (on by default) gives the canvas `role="img"`, an `aria-label` with a one-line summary and an `aria-describedby` to a visually hidden description of the visible range, rewritten after the view has settled (debounced, no per-frame DOM writes); `a11y: { table: true }` adds a hidden data table; see the accessibility guide.
 - **Accessibility:** `describe({ lang, instrument, short })` returns a deterministic English or German summary computed from the chart state (span, open, close, high and low with times, change, trend, indicator values, markers and price lines in view); `dataTable({ maxRows, lang })` returns the visible bars with one column per indicator line. The façade has `getDescription` and `getDataTable`.
 - **Crosshair:** boxes with the price on the price axis (on the scale of the indicator pane when the pointer is over one) and with date and time under the time axis, in the chart's timezone.
@@ -87,6 +93,7 @@ This file was started after 0.1.0; the entries for 0.2.0 are drawn from the git 
 
 ### Fixed
 
+- **Indicators:** an overlay keeps its color when an earlier overlay is removed; before, the colors followed the position and shifted.
 - **Price axis:** the last-price and crosshair tags no longer overflow the price axis for unrounded data; precision derived from the data is capped to what fits, while an explicit `priceFormat` still applies unchanged.
 - **JavaScript:** the chart follows its canvas without a manual `view.resize()`: the size comes from the layout box instead of `getBoundingClientRect()`, which reports the size after CSS transforms, so a chart in a container animated with `transform: scale()` was sized wrongly and never corrected; mouse positions are mapped back, and fractional sizes are rounded instead of truncated.
 - **Panes:** the lowest indicator pane ends above the time axis and the time scrollbar, which used to cover its lowest values.

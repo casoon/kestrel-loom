@@ -108,7 +108,7 @@ resetPriceScale()  resetTimeScale()  timeToX(time)  xToTime(x)`}
   lang="js"
   name="indicators"
   signature={`available()  catalog()  hasOwnPane(name)  add(name, params?, { id }?) → id  remove(id)
-height(id, fraction)  layout()  lines()  valuesAt(time?)  artifacts(on)`}
+visible(id, on)  move(id, toIndex)  height(id, fraction)  layout()  lines()  valuesAt(time?)  artifacts(on)`}
 >
   Names and default parameters come from kestrel-chartkit's catalogue. `catalog()` returns every
   available indicator as `{ name, family, description, placement, params }`, grouped in
@@ -119,12 +119,24 @@ height(id, fraction)  layout()  lines()  valuesAt(time?)  artifacts(on)`}
   An indicator can exist several times (EMA 20 and EMA 50). Every `add` creates an instance and
   returns its id, also for an overlay: `pane-ema` for the first, `pane-ema-2`, `pane-ema-3`, … for
   further ones. With `{ id }` you choose the id; adding an existing id replaces that instance with
-  the new parameters and keeps its height. `remove`, `height` and the `id` fields of `lines()` and
-  `valuesAt()` refer to these ids. Each overlay instance gets its own color slot.
+  the new parameters and keeps its height, visibility and color. `remove`, `visible`, `move`,
+  `height` and the `id` fields of `lines()` and `valuesAt()` refer to these ids. Each overlay
+  instance gets its own color slot when it is added (the lowest one no other overlay uses) and keeps
+  it: hiding, reordering or removing other instances never changes its color.
 
-  `lines()` lists every instance with its lines, each as `{ label, kind, color }`: the display
-  kind (`line`, `histogram`, `dots` or `pivots`) and the colour it is drawn in under the current
-  theme, for a legend outside the chart.
+  `visible(id, on)` hides (`false`) or shows (`true`) an instance and returns whether the id exists.
+  A hidden instance is not drawn, takes no height (its pane collapses and leaves `layout()`), does
+  not count for the price auto-scale and is left out of `valuesAt`, the crosshair values and
+  `describe()`. It keeps computing on new bars, so showing it again is instant.
+
+  `move(id, toIndex)` moves an instance to that place in the list of `lines()` (0 is the first; a
+  too large index means the end) and returns whether the id exists. For overlays the order is the
+  draw order (a later one lies on top), for own panes the vertical order of the panes. `lines()`
+  reports the current order.
+
+  `lines()` lists every instance in that order as `{ id, indicatorId, placement, visible, lines }`;
+  each line is `{ label, kind, color }`: the display kind (`line`, `histogram`, `dots` or `pivots`)
+  and the colour it is drawn in under the current theme, for a legend outside the chart.
 
   `valuesAt(time?)` returns `[{ id, indicatorId, params, values: [{ label, value, color, kind }] }]`
   for one bar: the one under the crosshair, the last bar when the crosshair is off the chart, or the
@@ -344,6 +356,9 @@ state.fromUrl(text)`}
     "tools": [ … ], "markers": [ … ], "priceLines": [ … ],
     "theme": "dark", "palette": { "up": "#22cc88" } }
   ```
+
+  The order of `indicators` is the order of the instances. An instance can also carry `"hidden":
+  true` (absent means visible) and, for an overlay, `"colorSlot"`; states without them still import.
 
   `view.range` is the visible time window in Unix seconds, `view.priceRange` appears only while
   the price scale is locked, `priceFormat` only when set. `tools` are the drawings as in

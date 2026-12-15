@@ -798,11 +798,28 @@ export async function createChart(canvas, options = {}) {
           : chart.addIndicatorInstance(name, JSON.stringify(params), id),
       /** Entfernt eine Instanz über ihre ID. */
       remove: (id) => chart.removePane(id),
+      /**
+       * Blendet eine Instanz aus (`false`) oder ein (`true`); `true`, wenn es die ID gibt.
+       * Ausgeblendet wird sie nicht gezeichnet, belegt keine Höhe, zählt nicht für die
+       * Autoskalierung und fehlt in `valuesAt`, im Fadenkreuz und in der Beschreibung. Sie
+       * rechnet weiter; Einblenden wirkt sofort. Gelesen wird `visible` in `lines()`.
+       */
+      visible: (id, on) => chart.setIndicatorVisible(id, on !== false),
+      /**
+       * Verschiebt eine Instanz an die Stelle `toIndex` der Liste aus `lines()` (0 = erste,
+       * zu große Werte = ans Ende); `true`, wenn es die ID gibt. Bei Overlays ist das die
+       * Zeichenreihenfolge (später liegt oben), bei eigenen Panes die senkrechte Reihenfolge.
+       * Farben bleiben bei ihrer Instanz.
+       */
+      move: (id, toIndex) => chart.moveIndicator(id, Math.max(0, Math.trunc(toIndex))),
       height: (id, fraction) => chart.setPaneHeightFraction(id, fraction),
+      /** Hauptchart und die sichtbaren eigenen Panes in senkrechter Reihenfolge; ausgeblendete fehlen. */
       layout: () => parse(chart.getPaneLayout(), []),
       /**
-       * Linien aller Indikatoren mit der Farbe, in der sie gerade gezeichnet werden —
-       * für eine Legende außerhalb des Charts. Nach `view.theme()` neu abfragen.
+       * Alle Indikatoren in der aktuellen Reihenfolge: `[{ id, indicatorId, placement,
+       * visible, lines: [{ label, kind, color }] }]` — mit der Farbe, in der die Linien gerade
+       * gezeichnet werden, für eine Legende außerhalb des Charts. Nach `view.theme()` neu
+       * abfragen.
        */
       lines: () => parse(chart.getIndicatorLines(), []),
       /**

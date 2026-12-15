@@ -46,8 +46,9 @@ pub use candle_buffer::CandleBuffer;
 pub use candle_lifecycle::{CandleEvent, CandleStore};
 pub use chart::Chart;
 pub use chart_renderer::{
-    next_pane_id, pane_height_total, render_chart, scene_from_indicator_panes,
-    update_indicator_panes, CompareSymbol, IndicatorPane, LineValue, RenderExtras,
+    assign_color_slot, color_slot_of, next_pane_id, pane_height_total, render_chart,
+    scene_from_indicator_panes, update_indicator_panes, CompareSymbol, IndicatorPane, LineValue,
+    RenderExtras,
 };
 pub use chart_state::{
     ChartOptions, ChartState, CrosshairState, InteractionState, MagnetMode, Palette, PriceFormat,

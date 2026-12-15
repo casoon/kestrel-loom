@@ -13,8 +13,9 @@ chart.indicators.add('rsi', { rsi_len: 21 });       // parameters as an object
 chart.indicators.remove(pane);
 ```
 
-Adding an indicator that is already on the chart with different parameters replaces it with a
-new instance: an incremental state never continues with half of the old parameters.
+An indicator may be added several times (`ema` with 20 and with 50): every call is a new
+instance with its own id. Adding with an existing `{ id }` and other parameters replaces that
+instance with a new one: an incremental state never continues with half of the old parameters.
 
 ## Where an indicator is drawn
 
@@ -41,12 +42,17 @@ Panes draw dashed reference lines: the thresholds kestrel-chartkit marks in an i
 parameters (RSI `overbought` and `oversold`) at the values of the instance, and a zero line for
 oscillators that swing around a center (MACD).
 
-The line palette has eight colors per theme. The n-th overlay starts at color n, so two overlays
-never share their first color; a pane indicator always starts at color 0. `lines()` reports the
+The line palette has eight colors per theme. An overlay takes the lowest start color no other
+overlay uses when it is added and keeps it, so two overlays never share their first color and an
+instance does not change color when another one is hidden, moved or removed; a pane indicator
+always starts at color 0. `lines()` reports the
 color and kind actually used for each line.
 
 ```js
-chart.indicators.layout();                // panes with their height fractions
+chart.indicators.visible(pane, false);    // hide: not drawn, no height, no autoscale; keeps computing
+chart.indicators.move(pane, 0);           // first in the list: lowest pane, bottom overlay
+chart.indicators.lines();                 // all instances in order, with `visible` and colors
+chart.indicators.layout();                // visible panes with their height fractions
 chart.indicators.height(pane, 0.25);      // a quarter of the chart height
 ```
 
