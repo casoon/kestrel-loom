@@ -1486,19 +1486,33 @@ pub(crate) fn price_axis_ticks(state: &ChartState) -> (Vec<f64>, usize) {
     (values, decimals)
 }
 
+/// Zeichen, die eine Preismarke in der Achsbreite trägt (11 px Schrift, 64 px Achse).
+const PRICE_TAG_CHARS: usize = 8;
+
 /// Stellen für Fadenkreuz, letzten Kurs und Preislinien: das Format, sonst die
 /// Genauigkeit des Instruments aus den Daten (ohne Daten die der Achse).
+///
+/// Aus den Daten abgeleitete Stellen werden so gekappt, dass die Marke in die
+/// Preisachse passt (ungerundete Kurse wie `2081.32131151`), aber nie unter die
+/// Stellen der Achsbeschriftung. Ein gesetztes `priceFormat` gilt unverändert.
 pub(crate) fn price_label_decimals(state: &ChartState) -> usize {
     let format = state.price_format;
     if let Some(decimals) = format.decimals {
         return decimals;
     }
     let from_tick = format.tick_size.map_or(0, ticks::decimals_of);
+    let axis = price_axis_ticks(state).1;
     if state.candles().is_empty() {
-        price_axis_ticks(state).1.max(from_tick)
-    } else {
-        state.data_decimals().max(from_tick)
+        return axis.max(from_tick);
     }
+    let top = state
+        .candles()
+        .iter()
+        .map(|c| c.h.abs().max(c.l.abs()))
+        .fold(0.0_f64, f64::max);
+    let integer_digits = format!("{top:.0}").len();
+    let fits = PRICE_TAG_CHARS.saturating_sub(integer_digits + 1);
+    state.data_decimals().min(fits.max(axis)).max(from_tick)
 }
 
 /// Lesbare Textfarbe (dunkel oder hell) auf einer Füllfarbe.
@@ -1860,6 +1874,42 @@ mod tests {
         assert_eq!(va[0].color, p[0].line_colors(&state, &p)[0].2);
         // Einlaufphase: vor dem ersten Wert gibt es keinen.
         assert_eq!(p[0].values_at(&state, &p, Seconds(1_000))[0].value, None);
+    }
+
+    #[test]
+    fn price_label_decimals_fit_the_axis_unless_a_format_is_set() {
+        let mut state = ChartState::new(800, 400, Timeframe::M5);
+        let candles: Vec<Candle> = (0..40)
+            .map(|i| {
+                let c = 2_081.321_311_51 + i as f64 * 0.137_77;
+                Candle::new(Seconds(1_000 + i * 300), c, c + 1.0, c - 1.0, c, 10.0)
+            })
+            .collect();
+        state.set_candles(candles);
+        assert_eq!(state.data_decimals(), ticks::MAX_DECIMALS);
+        let decimals = price_label_decimals(&state);
+        let text = ticks::format_price(2_081.321_311_51, decimals, None);
+        assert!(
+            text.len() <= PRICE_TAG_CHARS,
+            "{text} passt nicht in die Achse"
+        );
+        assert!(decimals >= price_axis_ticks(&state).1);
+        // Ein gesetztes Format gilt unverändert.
+        state.price_format.decimals = Some(6);
+        assert_eq!(price_label_decimals(&state), 6);
+    }
+
+    #[test]
+    fn price_label_decimals_keep_the_instrument_precision_when_it_fits() {
+        let mut state = ChartState::new(800, 400, Timeframe::M5);
+        let candles: Vec<Candle> = (0..40)
+            .map(|i| {
+                let c = 1.0843 + i as f64 * 0.0001;
+                Candle::new(Seconds(1_000 + i * 300), c, c + 0.0002, c - 0.0002, c, 10.0)
+            })
+            .collect();
+        state.set_candles(candles);
+        assert_eq!(price_label_decimals(&state), 4);
     }
 
     #[test]

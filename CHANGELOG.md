@@ -87,6 +87,7 @@ This file was started after 0.1.0; the entries for 0.2.0 are drawn from the git 
 
 ### Fixed
 
+- **Price axis:** the last-price and crosshair tags no longer overflow the price axis for unrounded data; precision derived from the data is capped to what fits, while an explicit `priceFormat` still applies unchanged.
 - **JavaScript:** the chart follows its canvas without a manual `view.resize()`: the size comes from the layout box instead of `getBoundingClientRect()`, which reports the size after CSS transforms, so a chart in a container animated with `transform: scale()` was sized wrongly and never corrected; mouse positions are mapped back, and fractional sizes are rounded instead of truncated.
 - **Panes:** the lowest indicator pane ends above the time axis and the time scrollbar, which used to cover its lowest values.
 - **Panes:** Williams %R is scaled to 0–100, the range kestrel-chartkit delivers; its line used to lie outside the pane.
