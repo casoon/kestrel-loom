@@ -340,7 +340,13 @@ pub fn render_chart(state: &mut ChartState, extras: &RenderExtras, renderer: &mu
         let grid_prices: Vec<f64> = if vp.log_scale {
             vp.log_grid_prices(10)
         } else {
-            ticks::price_ticks(vp.price.min, vp.price.max, TARGET_INTERVALS).values
+            ticks::price_ticks_snapped(
+                vp.price.min,
+                vp.price.max,
+                TARGET_INTERVALS,
+                state.price_format.tick_size,
+            )
+            .values
         };
 
         for price in &grid_prices {
@@ -1280,7 +1286,7 @@ fn render_indicator_panes(
                     continue;
                 }
                 renderer.draw_text(
-                    &ticks::format_price(*value, pane_ticks.decimals),
+                    &ticks::format_price(*value, pane_ticks.decimals, None),
                     width - 6.0,
                     y,
                     text,
@@ -1400,16 +1406,43 @@ fn overlay_price_extent(
     extent
 }
 
-/// Preismarken der Achse und ihre Nachkommastellen — von Achse, Gitter-Beschriftung
-/// und Fadenkreuz-Marke gemeinsam genutzt, damit alle Zahlen gleich aussehen.
-pub(crate) fn price_axis_ticks(vp: &crate::core::viewport::Viewport) -> (Vec<f64>, usize) {
+/// Preismarken der Achse und ihre Nachkommastellen — von Achse, Gitter und
+/// Beschriftungen gemeinsam genutzt, damit alle Zahlen gleich aussehen. Automatisch
+/// folgen die Stellen dem Markenabstand, nie weniger als nötig, um benachbarte Marken
+/// zu unterscheiden.
+pub(crate) fn price_axis_ticks(state: &ChartState) -> (Vec<f64>, usize) {
+    let vp = &state.viewport;
+    let format = state.price_format;
     let (min, max) = (vp.price.min, vp.price.max);
-    if vp.log_scale {
+    let (values, tick_decimals) = if vp.log_scale {
         let step = ticks::nice_step(max - min, TARGET_INTERVALS);
-        (vp.log_grid_prices(6), ticks::step_decimals(step))
+        (vp.log_grid_prices(6), ticks::decimals_of(step))
     } else {
-        let t = ticks::price_ticks(min, max, TARGET_INTERVALS);
+        let t = ticks::price_ticks_snapped(min, max, TARGET_INTERVALS, format.tick_size);
         (t.values, t.decimals)
+    };
+    let decimals = match (format.decimals, format.tick_size) {
+        (Some(decimals), _) => decimals,
+        (None, tick) => {
+            let from_tick = tick.map_or(0, ticks::decimals_of);
+            ticks::distinguishing_decimals(&values, tick_decimals.max(from_tick))
+        }
+    };
+    (values, decimals)
+}
+
+/// Stellen für Fadenkreuz, letzten Kurs und Preislinien: das Format, sonst die
+/// Genauigkeit des Instruments aus den Daten (ohne Daten die der Achse).
+pub(crate) fn price_label_decimals(state: &ChartState) -> usize {
+    let format = state.price_format;
+    if let Some(decimals) = format.decimals {
+        return decimals;
+    }
+    let from_tick = format.tick_size.map_or(0, ticks::decimals_of);
+    if state.candles().is_empty() {
+        price_axis_ticks(state).1.max(from_tick)
+    } else {
+        state.data_decimals().max(from_tick)
     }
 }
 
@@ -1497,7 +1530,7 @@ fn render_last_price_label(state: &ChartState, main_height: f64, renderer: &mut 
     let Some((y, color, price)) = last_price_y(state, main_height) else {
         return;
     };
-    let (_, decimals) = price_axis_ticks(&state.viewport);
+    let decimals = price_label_decimals(state);
     let width = f64::from(state.viewport.dimensions.width);
     draw_price_tag(
         renderer,
@@ -1505,7 +1538,7 @@ fn render_last_price_label(state: &ChartState, main_height: f64, renderer: &mut 
         y,
         0.0,
         main_height,
-        &ticks::format_price(price, decimals),
+        &ticks::format_price(price, decimals, state.price_format.tick_size),
         color.with_alpha(1.0),
     );
 }
@@ -1534,14 +1567,14 @@ fn render_crosshair_labels(
 
     // Preis: Hauptbereich oder Pane unter dem Zeiger.
     if (0.0..=main_height).contains(&y) {
-        let (_, decimals) = price_axis_ticks(vp);
+        let decimals = price_label_decimals(state);
         draw_price_tag(
             renderer,
             width,
             y,
             0.0,
             main_height,
-            &ticks::format_price(vp.y_to_price(y), decimals),
+            &ticks::format_price(vp.y_to_price(y), decimals, state.price_format.tick_size),
             fill,
         );
     } else if let Some((value, decimals, plot_top, plot_bottom)) =
@@ -1553,7 +1586,7 @@ fn render_crosshair_labels(
             y,
             plot_top,
             plot_bottom,
-            &ticks::format_price(value, decimals),
+            &ticks::format_price(value, decimals, None),
             fill,
         );
     }
@@ -1642,7 +1675,7 @@ fn render_axes(state: &ChartState, indicator_panes: &[IndicatorPane], renderer: 
     // dichter Lage nur jede n-te beschriftet — das Gitter bleibt an allen.
     let (min, max) = (vp.price.min, vp.price.max);
     if max > min {
-        let (values, decimals) = price_axis_ticks(vp);
+        let (values, decimals) = price_axis_ticks(state);
         let price_y = |price: f64| {
             if vp.log_scale {
                 let (lo, hi) = (min.max(1e-10).ln(), max.max(1e-10).ln());
@@ -1664,7 +1697,7 @@ fn render_axes(state: &ChartState, indicator_panes: &[IndicatorPane], renderer: 
                 continue;
             }
             renderer.draw_text(
-                &ticks::format_price(*price, decimals),
+                &ticks::format_price(*price, decimals, state.price_format.tick_size),
                 width - 6.0,
                 y,
                 axis_color,

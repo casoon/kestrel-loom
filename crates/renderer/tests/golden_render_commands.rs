@@ -730,8 +730,10 @@ fn the_price_grid_sits_on_the_labelled_ticks() {
 }
 
 #[test]
-fn every_price_label_has_the_same_number_of_decimals() {
+fn every_axis_label_has_the_same_number_of_decimals() {
     let mut state = fitted(150);
+    // Die Marke des letzten Kurses trägt die Stellen des Instruments, nicht die der Achse.
+    state.options.show_last_price = false;
     let commands = frame(&mut state, &RenderExtras::default());
     let decimals: Vec<usize> = commands
         .iter()
@@ -1732,4 +1734,109 @@ fn an_arrow_stands_clear_of_the_high_or_the_low() {
     let top = |p: &[(f64, f64)]| p.iter().map(|q| q.1).fold(f64::MAX, f64::min);
     assert!(bottom(&arrows[0]) < high_y, "über dem Hoch");
     assert!(top(&arrows[1]) > low_y, "unter dem Tief");
+}
+
+/// Text der Preismarke am rechten Rand auf Höhe `y`.
+fn price_tag_at(commands: &[RenderCommand], y: f64) -> Option<String> {
+    commands.iter().find_map(|c| match c {
+        RenderCommand::Text { text, x, y: ty, .. }
+            if (*x - 794.0).abs() < 1e-6 && (*ty - y).abs() < 1e-6 =>
+        {
+            Some(text.clone())
+        }
+        _ => None,
+    })
+}
+
+/// Ganzzahlige Preise, Marken im Zehnerabstand: das Fadenkreuz zeigt trotzdem die
+/// Stellen des Instruments, solange es welche hat.
+fn two_decimal_state() -> ChartState {
+    let mut state = ChartState::new(800, 400, Timeframe::M5);
+    let candles: Vec<_> = (0..60)
+        .map(|i| {
+            let base = 100.0 + f64::from(i % 20);
+            Candle::new(
+                kestrel_loom::core::Seconds::new(1_000_200 + i64::from(i) * 300),
+                base,
+                base + 8.25,
+                base - 6.5,
+                base + 1.37,
+                10.0,
+            )
+        })
+        .collect();
+    state.set_candles(candles);
+    state.fit_to_data();
+    state.options.show_last_price = false;
+    state.update_crosshair(300.0, 120.0);
+    state
+}
+
+#[test]
+fn the_crosshair_uses_the_instrument_precision_not_the_tick_decimals() {
+    let mut state = two_decimal_state();
+    assert_eq!(state.data_decimals(), 2);
+    let commands = frame(&mut state, &RenderExtras::default());
+    let tag = price_tag_at(&commands, 120.0).expect("Preismarke");
+    assert_eq!(tag.split('.').nth(1).map(str::len), Some(2), "{tag}");
+}
+
+#[test]
+fn an_explicit_price_format_drives_every_label() {
+    let mut state = two_decimal_state();
+    state
+        .set_price_format(kestrel_loom::core::PriceFormat {
+            decimals: Some(4),
+            tick_size: None,
+        })
+        .unwrap();
+    let commands = frame(&mut state, &RenderExtras::default());
+    let tag = price_tag_at(&commands, 120.0).expect("Preismarke");
+    assert_eq!(tag.split('.').nth(1).map(str::len), Some(4), "{tag}");
+    // Auch die Achsenmarken tragen vier Stellen.
+    let axis = commands.iter().find_map(|c| match c {
+        RenderCommand::Text { text, x, y, .. }
+            if (*x - 794.0).abs() < 1e-6 && (*y - 120.0).abs() > 1.0 =>
+        {
+            Some(text.clone())
+        }
+        _ => None,
+    });
+    assert_eq!(axis.unwrap().split('.').nth(1).map(str::len), Some(4));
+}
+
+#[test]
+fn a_tick_size_snaps_the_crosshair_price() {
+    let mut state = two_decimal_state();
+    state
+        .set_price_format(kestrel_loom::core::PriceFormat {
+            decimals: None,
+            tick_size: Some(0.25),
+        })
+        .unwrap();
+    let commands = frame(&mut state, &RenderExtras::default());
+    let tag: f64 = price_tag_at(&commands, 120.0)
+        .expect("Preismarke")
+        .parse()
+        .unwrap();
+    assert!(((tag / 0.25).round() * 0.25 - tag).abs() < 1e-9, "{tag}");
+}
+
+#[test]
+fn an_invalid_price_format_is_rejected_and_keeps_the_old_one() {
+    let mut state = two_decimal_state();
+    let bad = kestrel_loom::core::PriceFormat {
+        decimals: Some(9),
+        tick_size: None,
+    };
+    assert!(state.set_price_format(bad).is_err());
+    let zero = kestrel_loom::core::PriceFormat {
+        decimals: None,
+        tick_size: Some(0.0),
+    };
+    assert!(state.set_price_format(zero).is_err());
+    assert_eq!(
+        state.price_format,
+        kestrel_loom::core::PriceFormat::default()
+    );
 }

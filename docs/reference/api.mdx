@@ -50,7 +50,7 @@ all()  at(x, y)  ohlcText()`}
   lang="js"
   name="view"
   signature={`fit()  resize()  theme(isDark)  palette(colors)  info()  crosshair()  timeframe(tf?)
-logScale(on?)  priceLocked(on?)  scaleMode(mode?)  barSpacing(px?)  barWidthRatio(r)
+logScale(on?)  priceLocked(on?)  priceFormat(format?)  scaleMode(mode?)  barSpacing(px?)  barWidthRatio(r)
 timezone(minutes?)  sessions(list)  showSessions(on)  rightOffset(bars?)  scrollbar(on?)  lastPrice(on?)
 resetPriceScale()  resetTimeScale()  timeToX(time)  xToTime(x)`}
 >
@@ -61,6 +61,16 @@ resetPriceScale()  resetTimeScale()  timeToX(time)  xToTime(x)`}
   `crosshair`, `unchanged`, as hex strings (`#rrggbb` or `#rrggbbaa`). Fields you leave out stay
   as they are; `theme(isDark)` restores the built-in colors. The same object can be passed to
   `createChart` as `palette`.
+
+  `priceFormat({ decimals?, tickSize? })` sets how prices are written on the price axis, the
+  crosshair box, the last-price box and the price-line boxes. `decimals` (0 to 8) fixes the number
+  of decimals; `tickSize` is the smallest price step of the instrument (`0.25` for an index
+  future): ticks and labels snap to multiples of it, and it implies the decimals when `decimals`
+  is missing. `priceFormat(null)` is automatic and the default: axis labels follow the tick
+  spacing (never fewer decimals than needed to tell neighbours apart), while the crosshair,
+  last-price and price-line boxes use the most decimals found in the loaded OHLC values, up to 8
+  (price lines at least 2). `priceFormat()` returns the current format or `null`; an invalid one
+  throws and the old format stays. Natural gas is `{ decimals: 4 }`, a JPY pair `{ decimals: 3 }`.
 
   While `priceLocked()` is `false`, the price range follows the candles in view on every frame:
   zooming, panning and the scrollbar rescale it. Dragging the chart vertically or scaling the

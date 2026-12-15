@@ -46,7 +46,7 @@ pub use chart_renderer::{
     update_indicator_panes, CompareSymbol, IndicatorPane, LineValue, RenderExtras,
 };
 pub use chart_state::{
-    ChartOptions, ChartState, CrosshairState, InteractionState, MagnetMode, Palette,
+    ChartOptions, ChartState, CrosshairState, InteractionState, MagnetMode, Palette, PriceFormat,
 };
 pub use config::ChartConfig;
 pub use events::{EventHandler, KeyboardEvent, MouseButton, MouseEvent, TouchEvent, WheelMode};

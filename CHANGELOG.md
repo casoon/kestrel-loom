@@ -31,6 +31,7 @@ This file was started after 0.1.0; the entries for 0.2.0 are drawn from the git 
 - **Pages:** the footer links the matching CASOON service page.
 - **Panes:** the separator between the price chart and the first indicator pane, and between indicator panes, can be dragged to resize them; the cursor is `row-resize` over it, and a double click restores the default heights. A pane keeps at least 56 px and the panes take at most 62 % of the chart.
 - **Price lines:** `priceLines.set(list)` draws horizontal lines (`solid`, `dashed`, `dotted`) with a label and a box on the price axis, outside auto-scale; `update`, `remove`, `clear` and `get` edit them. A `draggable` line moves vertically, with the magnet, and `onPriceLineDrag(cb)` reports `{ id, price, phase }`.
+- **Price scale:** `view.priceFormat({ decimals?, tickSize? })` sets the price format of an instrument for every price label (axis, crosshair, last price, price lines); `tickSize` (e.g. `0.25`) snaps ticks and labels to multiples, `null` is automatic. Core type `PriceFormat`; see the API reference.
 - **Price scale:** the price axis scales the height: a vertical swipe, a pinch (also two fingers on touch) or a drag on it scales the price range around the centre and locks auto-scale; a double click on the axis turns auto-scale on again; the cursor is `ns-resize` over it. Only the main pane has a scalable axis; indicator panes keep following their data.
 - **Price scale:** the last close is drawn as a dashed line colored by the direction of the last candle, with a box on the price axis; `view.lastPrice(on?)` switches it, on by default.
 - **Rendering:** the `Renderer` trait has a new required method `fill_polygon`, used for the arrow markers; custom backends need to implement it.
@@ -50,16 +51,20 @@ This file was started after 0.1.0; the entries for 0.2.0 are drawn from the git 
 - **Indicators:** ZigZag is drawn as straight segments between its pivots, placed on the pivot bar, instead of a step line that carries the last pivot forward.
 - **Input:** **behaviour change:** a vertical two-finger swipe over the plot zooms time around the pointer, like a pinch, and the chart consumes every wheel event over it, so the page no longer scrolls there. Pass `wheel: 'page'` to `createChart` for the old behaviour over the plot.
 - **JavaScript:** the render loop requests frames only after input, an API call or while a glide is running; an untouched chart does no work between frames.
+- **JavaScript:** pure getters (`view.info`, `view.crosshair`, `indicators.lines`, `indicators.valuesAt`, `markers.get`, `priceLines.get`, `tools.armed`, the façade's `get…`, `is…` and `has…` methods, …) no longer wake the render loop; every other call still does.
 - **Pages:** the project site uses the current shared theme (0.27.0).
+- **Pages:** the demo data has two decimals like a real feed, so the crosshair shows the precision of the data; the repository demo starts on a 5-minute boundary instead of at 15:01.
 - **Pages:** the demo places drawing tools with `tools.arm` instead of its own click handling; the toolbar follows the armed state, and a drawing can be selected, moved by its handles and deleted.
 - **Pages:** the demo adds an indicator once per click, its Trend preset is EMA 20, EMA 50, Supertrend and MACD, and the legend shows the values of every instance under the crosshair, taken from `indicators.valuesAt()` and `onCrosshair`.
 - **Price scale:** auto-scaling includes overlay indicators (Bollinger, Keltner, Supertrend, Donchian), so their bands are no longer clipped.
 - **Price scale:** the price range follows the bars in view while zooming, panning or scrolling, as long as the price axis is not locked; dragging the chart vertically or scaling the price axis locks it, a double click or `view.resetPriceScale()` releases it.
+- **Price scale:** the crosshair box, the last-price box and the price-line boxes use the precision of the loaded data (the most decimals in the OHLC values, up to 8) instead of the decimals of the axis ticks, so a crosshair at 105.37 no longer reads 105 when the ticks are whole numbers; axis labels keep the decimals of the tick spacing, never fewer than needed to tell neighbouring ticks apart.
 - **Tools:** the undo history lives in the core instead of the WASM façade, and generated tool ids skip ids that exist, so placing after an undo no longer replaces a drawing.
 - **Rendering:** the canvas renderer sets fill, stroke and font only when they change, which shortens each frame.
 
 ### Fixed
 
+- **JavaScript:** the chart follows its canvas without a manual `view.resize()`: the size comes from the layout box instead of `getBoundingClientRect()`, which reports the size after CSS transforms, so a chart in a container animated with `transform: scale()` was sized wrongly and never corrected; mouse positions are mapped back, and fractional sizes are rounded instead of truncated.
 - **Panes:** the lowest indicator pane ends above the time axis and the time scrollbar, which used to cover its lowest values.
 - **Panes:** Williams %R is scaled to 0–100, the range kestrel-chartkit delivers; its line used to lie outside the pane.
 - **Panes:** the scale margin follows the value span instead of a fixed minimum span of 1, so oscillators with small values (such as MACD at low prices) no longer flatten to a line.

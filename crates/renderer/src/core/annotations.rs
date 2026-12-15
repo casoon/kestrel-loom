@@ -11,7 +11,7 @@ use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 
-use super::chart_renderer::{draw_price_tag, price_axis_ticks};
+use super::chart_renderer::{draw_price_tag, price_label_decimals};
 use super::{ChartState, Seconds};
 use crate::primitives::Color;
 use crate::rendering::{Renderer, TextAlign, TextBaseline};
@@ -569,9 +569,12 @@ pub(crate) fn render_price_line_labels(
     if state.price_lines.is_empty() {
         return;
     }
-    // Mindestens zwei Stellen: die Achsenmarken sind oft ganzzahlig, ein Stop auf
-    // 94,36 soll nicht als 94 erscheinen.
-    let decimals = price_axis_ticks(&state.viewport).1.max(2);
+    // Automatisch mindestens zwei Stellen: ein Stop auf 94,36 soll auch in einem
+    // ganzzahligen Datensatz nicht als 94 erscheinen.
+    let decimals = match state.price_format.decimals {
+        Some(decimals) => decimals,
+        None => price_label_decimals(state).max(2),
+    };
     let width = f64::from(state.viewport.dimensions.width);
     for line in state.price_lines.iter().filter(|line| line.axis_label) {
         let Some(y) = state.price_line_y(line) else {
@@ -583,7 +586,7 @@ pub(crate) fn render_price_line_labels(
             y,
             0.0,
             main_height,
-            &ticks::format_price(line.price, decimals),
+            &ticks::format_price(line.price, decimals, state.price_format.tick_size),
             line.color.with_alpha(1.0),
         );
     }

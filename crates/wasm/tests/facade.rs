@@ -897,3 +897,26 @@ fn a_snapshot_does_not_swallow_the_next_canvas_frame() {
         "der Canvas hat den Frame noch nicht gezeichnet"
     );
 }
+
+#[wasm_bindgen_test]
+fn the_price_format_round_trips_and_rejects_invalid_values() {
+    let mut chart = chart_with_data(20);
+    assert_eq!(chart.get_price_format(), "null");
+
+    chart
+        .set_price_format(r#"{"decimals":4,"tickSize":0.25}"#)
+        .unwrap();
+    let value: serde_json::Value = serde_json::from_str(&chart.get_price_format()).unwrap();
+    assert_eq!(value["decimals"], 4);
+    assert_eq!(value["tickSize"], 0.25);
+
+    // Ungültig: das bisherige Format bleibt.
+    assert!(chart.set_price_format(r#"{"decimals":9}"#).is_err());
+    assert!(chart.set_price_format(r#"{"tickSize":0}"#).is_err());
+    assert!(chart.set_price_format(r#"{"bogus":1}"#).is_err());
+    let value: serde_json::Value = serde_json::from_str(&chart.get_price_format()).unwrap();
+    assert_eq!(value["decimals"], 4);
+
+    chart.set_price_format("null").unwrap();
+    assert_eq!(chart.get_price_format(), "null");
+}

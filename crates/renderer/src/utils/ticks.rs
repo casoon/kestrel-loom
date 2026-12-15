@@ -40,19 +40,44 @@ pub fn nice_step(range: f64, target_intervals: f64) -> f64 {
     nice * magnitude
 }
 
-/// Nachkommastellen, die ein glatter Schritt braucht (`0.05` → 2, `20` → 0).
-pub fn step_decimals(step: f64) -> usize {
-    if !(step.is_finite() && step > 0.0) {
+/// Obergrenze der Nachkommastellen, die eine Beschriftung je trägt.
+pub const MAX_DECIMALS: usize = 8;
+
+/// Nachkommastellen, die `value` braucht (`0.25` → 2, `20` → 0, `105.37` → 2),
+/// höchstens [`MAX_DECIMALS`]. Dient für glatte Schritte, Tick-Größen und die aus
+/// den Daten abgeleitete Genauigkeit des Instruments.
+pub fn decimals_of(value: f64) -> usize {
+    if !value.is_finite() || value == value.round() {
         return 0;
     }
-    let exponent = step.log10().floor() as i32;
-    (-exponent).clamp(0, 12) as usize
+    let text = format!("{:.*}", MAX_DECIMALS, value.abs());
+    let fraction = text.split_once('.').map_or("", |(_, f)| f);
+    fraction.trim_end_matches('0').len()
 }
 
 /// Marken innerhalb von `[min, max]`, auf Vielfachen des glatten Schritts.
 pub fn price_ticks(min: f64, max: f64, target_intervals: f64) -> PriceTicks {
+    stepped_ticks(min, max, nice_step(max - min, target_intervals))
+}
+
+/// Wie [`price_ticks`], aber mit einer Tick-Größe (z. B. `0.25` bei Futures): der
+/// Schritt ist ein Vielfaches davon, jede Marke liegt auf einem Vielfachen.
+pub fn price_ticks_snapped(
+    min: f64,
+    max: f64,
+    target_intervals: f64,
+    tick_size: Option<f64>,
+) -> PriceTicks {
     let step = nice_step(max - min, target_intervals);
-    let decimals = step_decimals(step);
+    match tick_size.filter(|t| t.is_finite() && *t > 0.0) {
+        Some(tick) => stepped_ticks(min, max, ((step / tick).round().max(1.0)) * tick),
+        None => stepped_ticks(min, max, step),
+    }
+}
+
+/// Marken auf Vielfachen von `step` innerhalb von `[min, max]`.
+fn stepped_ticks(min: f64, max: f64, step: f64) -> PriceTicks {
+    let decimals = decimals_of(step);
     let mut values = Vec::new();
     if step > 0.0 && max > min {
         let first = (min / step).ceil();
@@ -83,8 +108,28 @@ pub fn nice_bounds(min: f64, max: f64, target_intervals: f64) -> (f64, f64) {
     ((min / step).floor() * step, (max / step).ceil() * step)
 }
 
-/// Formatiert einen Preis mit fester Stellenzahl und echtem Minuszeichen (U+2212).
-pub fn format_price(value: f64, decimals: usize) -> String {
+/// Kleinste Stellenzahl (bis [`MAX_DECIMALS`]), bei der benachbarte Marken
+/// verschieden beschriftet sind.
+pub fn distinguishing_decimals(values: &[f64], at_least: usize) -> usize {
+    let mut decimals = at_least;
+    while decimals < MAX_DECIMALS
+        && values.windows(2).any(|pair| {
+            format_price(pair[0], decimals, None) == format_price(pair[1], decimals, None)
+        })
+    {
+        decimals += 1;
+    }
+    decimals
+}
+
+/// Der eine Formatierer für alle Preisbeschriftungen (Achse, Fadenkreuz, letzter
+/// Kurs, Preislinien): feste Stellenzahl, auf Wunsch zuvor auf ein Vielfaches von
+/// `tick_size` gerundet, mit echtem Minuszeichen (U+2212).
+pub fn format_price(value: f64, decimals: usize, tick_size: Option<f64>) -> String {
+    let value = match tick_size {
+        Some(tick) if tick.is_finite() && tick > 0.0 => (value / tick).round() * tick,
+        _ => value,
+    };
     let text = format!("{:.*}", decimals, value.abs());
     // `-0.00` ist keine Beschriftung.
     if value < 0.0 && text.chars().any(|c| c.is_ascii_digit() && c != '0') {
@@ -126,12 +171,53 @@ mod tests {
     }
 
     #[test]
-    fn decimals_follow_the_step() {
-        assert_eq!(step_decimals(20.0), 0);
-        assert_eq!(step_decimals(1.0), 0);
-        assert_eq!(step_decimals(0.5), 1);
-        assert_eq!(step_decimals(0.05), 2);
-        assert_eq!(step_decimals(0.0005), 4);
+    fn decimals_follow_the_value() {
+        assert_eq!(decimals_of(20.0), 0);
+        assert_eq!(decimals_of(0.5), 1);
+        assert_eq!(decimals_of(0.05), 2);
+        assert_eq!(decimals_of(0.0005), 4);
+        assert_eq!(decimals_of(105.37), 2);
+        assert_eq!(decimals_of(0.1 + 0.2), 1);
+        assert_eq!(decimals_of(-2.75), 2);
+        assert_eq!(decimals_of(1.123456789012), MAX_DECIMALS);
+        assert_eq!(decimals_of(f64::NAN), 0);
+    }
+
+    #[test]
+    fn explicit_decimals_and_large_values() {
+        assert_eq!(format_price(105.37, 0, None), "105");
+        assert_eq!(format_price(105.37, 4, None), "105.3700");
+        assert_eq!(format_price(1_234_567.891, 2, None), "1234567.89");
+        assert_eq!(format_price(-1_234_567.891, 1, None), "\u{2212}1234567.9");
+    }
+
+    #[test]
+    fn a_tick_size_rounds_labels_to_multiples() {
+        assert_eq!(format_price(4501.10, 2, Some(0.25)), "4501.00");
+        assert_eq!(format_price(4501.13, 2, Some(0.25)), "4501.25");
+        assert_eq!(format_price(-4501.13, 2, Some(0.25)), "\u{2212}4501.25");
+        assert_eq!(format_price(0.12, 2, Some(0.0)), "0.12");
+    }
+
+    #[test]
+    fn snapped_ticks_are_multiples_of_the_tick_size() {
+        let t = price_ticks_snapped(100.0, 101.0, 5.0, Some(0.25));
+        assert!(t
+            .values
+            .iter()
+            .all(|v| ((v / 0.25).round() * 0.25 - v).abs() < 1e-9));
+        assert_eq!(t.step, 0.25);
+        assert_eq!(t.decimals, 2);
+        // Ein Schritt unter der Tick-Größe wird auf sie angehoben.
+        let fine = price_ticks_snapped(100.0, 100.4, 8.0, Some(0.25));
+        assert_eq!(fine.step, 0.25);
+    }
+
+    #[test]
+    fn adjacent_labels_are_made_distinguishable() {
+        assert_eq!(distinguishing_decimals(&[1.0, 1.2, 1.4], 0), 1);
+        assert_eq!(distinguishing_decimals(&[1.0, 2.0], 0), 0);
+        assert_eq!(distinguishing_decimals(&[100.0, 100.004], 1), 3);
     }
 
     #[test]
@@ -140,7 +226,7 @@ mod tests {
         assert_eq!(ticks.step, 0.002);
         assert_eq!(ticks.decimals, 3);
         assert!(ticks.values.iter().all(|v| *v >= 1.0834 && *v <= 1.0951));
-        assert_eq!(format_price(ticks.values[0], ticks.decimals), "1.084");
+        assert_eq!(format_price(ticks.values[0], ticks.decimals, None), "1.084");
         assert_eq!(ticks.values.len(), 6);
     }
 
@@ -148,7 +234,7 @@ mod tests {
     fn ticks_are_computed_from_the_index_and_do_not_drift() {
         let ticks = price_ticks(0.0, 1.0, 10.0);
         assert_eq!(ticks.values.len(), 11);
-        assert_eq!(format_price(ticks.values[3], ticks.decimals), "0.3");
+        assert_eq!(format_price(ticks.values[3], ticks.decimals, None), "0.3");
     }
 
     #[test]
@@ -161,8 +247,8 @@ mod tests {
 
     #[test]
     fn a_negative_value_uses_a_real_minus_sign_and_no_negative_zero() {
-        assert_eq!(format_price(-2.5, 1), "\u{2212}2.5");
-        assert_eq!(format_price(-0.0004, 2), "0.00");
+        assert_eq!(format_price(-2.5, 1, None), "\u{2212}2.5");
+        assert_eq!(format_price(-0.0004, 2, None), "0.00");
     }
 
     #[test]
