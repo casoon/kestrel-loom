@@ -46,6 +46,10 @@ jobs:
 
       - name: Install wasm-pack
         uses: jetli/wasm-pack-action@v0.4.0
+        # Ohne feste Version fragt die Action die neueste ab und fällt bei einem Fehler
+        # still auf 0.9.1 zurück, das `repository.workspace = true` nicht lesen kann.
+        with:
+          version: v0.15.2
 
       - name: WASM Package Smoke Build
         run: ./build-wasm.sh
