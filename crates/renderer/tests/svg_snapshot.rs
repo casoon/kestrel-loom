@@ -132,12 +132,16 @@ fn a_frame_with_overlay_and_rsi_pane_is_stable() {
             params: Default::default(),
             id: None,
             height: None,
+
+            opacity: None,
         },
         IndicatorSpec {
             name: "rsi".to_string(),
             params: Default::default(),
             id: None,
             height: None,
+
+            opacity: None,
         },
     ];
     let svg = render_svg(&spec, 800, 400).unwrap();
@@ -214,6 +218,8 @@ fn the_svg_has_one_element_per_recorded_command() {
         params: Default::default(),
         id: None,
         height: None,
+
+        opacity: None,
     }];
 
     let svg = render_svg(&spec, 800, 400).unwrap();
@@ -467,6 +473,8 @@ fn presented(scale: f64, quiet: Option<bool>) -> SnapshotSpec {
         params: Default::default(),
         id: None,
         height: None,
+
+        opacity: None,
     }];
     spec.presentation = Some(PresentationSpec {
         scale: Some(scale),
@@ -556,6 +564,8 @@ fn palette_line_slots_colour_the_lines_in_order() {
         params: Default::default(),
         id: None,
         height: None,
+
+        opacity: None,
     }];
     let scene = SnapshotScene::build(&spec, 800, 400).unwrap();
     let pane = &scene.indicator_panes[0];
@@ -846,6 +856,8 @@ fn the_same_indicator_can_appear_twice_in_an_image() {
             params: Default::default(),
             id: None,
             height: None,
+
+            opacity: None,
         })
         .collect();
     let scene = SnapshotScene::build(&spec, 800, 400).unwrap();
@@ -855,4 +867,96 @@ fn the_same_indicator_can_appear_twice_in_an_image() {
         .map(|p| p.pane_id.as_str())
         .collect();
     assert_eq!(ids, ["pane-rsi", "pane-rsi-2"]);
+}
+
+// --- Kamerafahrt und Einblenden ---------------------------------------------------
+
+fn camera(extra: &str) -> String {
+    let candles = serde_json::to_string(&candles(200)).unwrap();
+    format!(r#"{{"candles": {candles}, "timeframe": "5m", "showLastPrice": false {extra} }}"#)
+}
+
+#[test]
+fn a_fractional_view_moves_the_candles_by_a_fraction() {
+    let x_of_first_body = |svg: &str| -> f64 {
+        svg.lines()
+            .filter(|l| l.starts_with("<rect") && !l.contains("width=\"800\""))
+            .filter_map(|l| {
+                l.split(" x=\"")
+                    .nth(1)
+                    .and_then(|r| r.split('"').next())
+                    .and_then(|v| v.parse::<f64>().ok())
+            })
+            .find(|x| *x > 100.0)
+            .expect("eine Kerze")
+    };
+    let at = |from: f64| {
+        render_svg_json(
+            &camera(&format!(
+                r#", "visible": {{"fromBar": {from}, "toBar": {}}}, "priceScale": {{"fit": "all"}}"#,
+                from + 60.0
+            )),
+            800,
+            400,
+        )
+        .unwrap()
+    };
+    let (a, b, c) = (at(100.0), at(100.25), at(100.5));
+    let (xa, xb, xc) = (
+        x_of_first_body(&a),
+        x_of_first_body(&b),
+        x_of_first_body(&c),
+    );
+    // Gleichmäßige Schritte nach links: kein Einrasten auf ganze Bars.
+    assert!(xb < xa && xc < xb, "{xa} {xb} {xc}");
+    assert!(((xa - xb) - (xb - xc)).abs() < 0.5, "{xa} {xb} {xc}");
+}
+
+#[test]
+fn a_whole_series_price_scale_stays_still_while_the_view_moves() {
+    let axis = |svg: &str| -> Vec<String> {
+        svg.lines()
+            .filter(|l| l.contains(r#"text-anchor="end""#))
+            .map(str::to_string)
+            .collect()
+    };
+    let at = |from: f64, scale: &str| {
+        render_svg_json(
+            &camera(&format!(
+                r#", "visible": {{"fromBar": {from}, "toBar": {}}} {scale}"#,
+                from + 40.0
+            )),
+            800,
+            400,
+        )
+        .unwrap()
+    };
+    let fixed = r#", "priceScale": {"fit": "all"}"#;
+    assert_eq!(axis(&at(20.0, fixed)), axis(&at(140.0, fixed)));
+    // Ohne festgelegte Skala folgt sie dem Ausschnitt.
+    assert_ne!(axis(&at(20.0, "")), axis(&at(140.0, "")));
+    let own = r#", "priceScale": {"min": 50, "max": 150}"#;
+    assert!(at(20.0, own).contains(">100</text>"));
+}
+
+#[test]
+fn an_indicator_can_be_faded() {
+    let svg = render_svg_json(
+        &camera(r#", "indicators": [{"name": "rsi", "opacity": 0.25}, {"name": "sma"}]"#),
+        800,
+        400,
+    )
+    .unwrap();
+    check_well_formed(&svg);
+    assert_eq!(svg.matches(r#"<g opacity="0.25">"#).count(), 1);
+}
+
+#[test]
+fn bad_camera_values_are_errors() {
+    let err = |extra: &str| render_svg_json(&camera(extra), 400, 300).unwrap_err();
+    assert!(err(r#", "visible": {"fromBar": 10}"#).contains("zusammen"));
+    assert!(err(r#", "visible": {"fromBar": 10, "toBar": 10.5}"#).contains("toBar"));
+    assert!(err(r#", "priceScale": {"min": 5, "max": 5}"#).contains("Preisskala"));
+    assert!(err(r#", "priceScale": {"fit": "some"}"#).contains("some"));
+    assert!(err(r#", "indicators": [{"name": "rsi", "opacity": 2}]"#).contains("opacity"));
 }

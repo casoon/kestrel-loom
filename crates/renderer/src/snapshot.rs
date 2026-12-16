@@ -26,10 +26,10 @@ use std::collections::HashMap;
 use serde::Deserialize;
 
 use crate::core::{
-    assign_color_slot, next_pane_id, normalize_pane_heights, render_chart, update_indicator_panes,
-    Callout, Candle, ChartState, Focus, HtfOverlay, IndicatorPane, Marker, Palette,
-    PresentationLayer, PriceLine, RegimeBand, RenderExtras, Reveal, ScoreStrip, Seconds,
-    TimeLabels, TimeRange, Timeframe, ValueZone, DEFAULT_PANE_FRACTION,
+    assign_color_slot, next_pane_id, normalize_pane_heights, padded_price_range, render_chart,
+    update_indicator_panes, Callout, Candle, ChartState, Focus, HtfOverlay, IndicatorPane, Marker,
+    Palette, PresentationLayer, PriceLine, PriceRange, RegimeBand, RenderExtras, Reveal,
+    ScoreStrip, Seconds, TimeLabels, TimeRange, Timeframe, ValueZone, DEFAULT_PANE_FRACTION,
 };
 use crate::primitives::CandleStyle;
 use crate::rendering::SvgRenderer;
@@ -97,6 +97,9 @@ pub struct SnapshotSpec {
     /// Sichtbarer Ausschnitt; ohne Angabe passt der Chart alle Kerzen ein.
     #[serde(default)]
     pub visible: Option<VisibleSpec>,
+    /// Preisskala: `{ min, max }` fest oder `{ fit: "visible" | "all" }`.
+    #[serde(default)]
+    pub price_scale: Option<PriceScaleSpec>,
     /// Präsentationsprofil für Bilder in Videos und Vorträgen.
     #[serde(default)]
     pub presentation: Option<PresentationSpec>,
@@ -178,6 +181,9 @@ pub struct IndicatorSpec {
     /// Höhenanteil eines eigenen Panes (0–1); Standard 0,28.
     #[serde(default)]
     pub height: Option<f64>,
+    /// Deckkraft der Linien (0–1) zum Ein- und Ausblenden; Standard 1.
+    #[serde(default)]
+    pub opacity: Option<f32>,
 }
 
 /// Sichtbarer Ausschnitt: ein Zeitfenster oder die letzten `lastBars` Bars.
@@ -190,6 +196,24 @@ pub struct VisibleSpec {
     pub to: Option<i64>,
     #[serde(default)]
     pub last_bars: Option<usize>,
+    /// Erster sichtbarer Bar-Index, auch gebrochen (`120.35`): für Kamerafahrten, die
+    /// zwischen zwei Kerzen stehen dürfen. Mit `toBar` zusammen anzugeben.
+    #[serde(default)]
+    pub from_bar: Option<f64>,
+    /// Letzter sichtbarer Bar-Index, auch gebrochen.
+    #[serde(default)]
+    pub to_bar: Option<f64>,
+}
+
+/// Preisskala: `{ min, max }` fest oder `{ fit: "visible" | "all" }`.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(untagged)]
+pub enum PriceScaleSpec {
+    /// Feste Grenzen; die Autoskalierung ist aus.
+    Fixed { min: f64, max: f64 },
+    /// `visible` (Standard): nach dem Ausschnitt. `all`: nach der ganzen Reihe, damit
+    /// die Skala während einer Kamerafahrt stillsteht.
+    Fit { fit: String },
 }
 
 /// Eine Zeichnung. `type`: `trend`, `hline`, `vline`, `rect`, `fib`, `ellipse`, `text`.
@@ -373,6 +397,15 @@ impl SnapshotScene {
             let fraction = indicator.height.unwrap_or(DEFAULT_PANE_FRACTION);
             let mut pane =
                 IndicatorPane::new(id, &indicator.name, indicator.params.clone(), fraction)?;
+            if let Some(opacity) = indicator.opacity {
+                if !(0.0..=1.0).contains(&opacity) {
+                    return Err(format!(
+                        "Indikator {}: opacity muss zwischen 0 und 1 liegen",
+                        indicator.name
+                    ));
+                }
+                pane.opacity = opacity;
+            }
             assign_color_slot(&indicator_panes, &mut pane);
             indicator_panes.push(pane);
         }
@@ -380,7 +413,10 @@ impl SnapshotScene {
         update_indicator_panes(&mut indicator_panes, state.candles());
 
         if let Some(visible) = &spec.visible {
-            apply_visible(&mut state, visible);
+            apply_visible(&mut state, visible)?;
+        }
+        if let Some(scale) = &spec.price_scale {
+            apply_price_scale(&mut state, scale)?;
         }
 
         for (i, tool) in spec.tools.iter().enumerate() {
@@ -412,11 +448,25 @@ impl SnapshotScene {
     }
 }
 
-fn apply_visible(state: &mut ChartState, visible: &VisibleSpec) {
+fn apply_visible(state: &mut ChartState, visible: &VisibleSpec) -> Result<(), String> {
     let candles = state.candles();
     let (Some(first), Some(last)) = (candles.first(), candles.last()) else {
-        return;
+        return Ok(());
     };
+    match (visible.from_bar, visible.to_bar) {
+        (None, None) => {}
+        (Some(from), Some(to)) => {
+            if !from.is_finite() || !to.is_finite() || to - from < 1.0 {
+                return Err(
+                    "Ausschnitt: fromBar und toBar endlich, toBar mindestens 1 hinter fromBar"
+                        .to_string(),
+                );
+            }
+            state.set_bars(from, to);
+            return Ok(());
+        }
+        _ => return Err("Ausschnitt: fromBar und toBar nur zusammen".to_string()),
+    }
     if let Some(n) = visible.last_bars {
         let count = candles.len() as f64;
         state.set_bars((count - n.max(1) as f64).max(0.0), count - 1.0);
@@ -428,6 +478,32 @@ fn apply_visible(state: &mut ChartState, visible: &VisibleSpec) {
         state.viewport.set_time_range(range);
         state.mark_dirty();
     }
+    Ok(())
+}
+
+fn apply_price_scale(state: &mut ChartState, scale: &PriceScaleSpec) -> Result<(), String> {
+    match scale {
+        PriceScaleSpec::Fixed { min, max } => {
+            if !min.is_finite() || !max.is_finite() || max <= min {
+                return Err("Preisskala: min und max endlich, max über min".to_string());
+            }
+            state.viewport.price = PriceRange {
+                min: *min,
+                max: *max,
+            };
+            state.viewport.price_locked = true;
+        }
+        PriceScaleSpec::Fit { fit } => match fit.as_str() {
+            "visible" => {}
+            "all" => {
+                state.viewport.price = padded_price_range(state.candles(), None);
+                state.viewport.price_locked = true;
+            }
+            other => return Err(format!("Ungültige Preisskala: {other} (visible oder all)")),
+        },
+    }
+    state.mark_dirty();
+    Ok(())
 }
 
 fn add_tool(state: &mut ChartState, tool: &ToolSpec, index: usize) {

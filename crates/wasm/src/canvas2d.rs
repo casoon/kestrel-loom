@@ -775,6 +775,16 @@ impl Renderer for Canvas2DRenderer {
         self.ctx.clip();
     }
 
+    fn begin_opacity(&mut self, alpha: f32) {
+        self.ctx.save();
+        self.ctx
+            .set_global_alpha(self.ctx.global_alpha() * f64::from(alpha.clamp(0.0, 1.0)));
+    }
+
+    fn end_opacity(&mut self) {
+        self.ctx.restore();
+    }
+
     fn clear_clip(&mut self) {
         // `restore` setzt Farben und Schrift auf den Stand vor `save` zurück.
         self.ctx.restore();
