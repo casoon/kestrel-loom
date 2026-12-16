@@ -393,6 +393,14 @@ pub trait Renderer {
     /// Clear clipping region
     fn clear_clip(&mut self);
 
+    /// Beginnt eine Gruppe mit eigener Deckkraft (0–1); alles bis [`Renderer::end_opacity`]
+    /// wird gemeinsam abgeschwächt, Überlappungen innerhalb der Gruppe bleiben unverändert.
+    /// Backends ohne Gruppen zeichnen voll deckend.
+    fn begin_opacity(&mut self, _alpha: f32) {}
+
+    /// Schließt die Gruppe von [`Renderer::begin_opacity`].
+    fn end_opacity(&mut self) {}
+
     /// Get canvas dimensions
     fn dimensions(&self) -> (u32, u32);
 }

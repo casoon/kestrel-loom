@@ -724,6 +724,14 @@ impl Renderer for SvgRenderer {
         }
     }
 
+    fn begin_opacity(&mut self, alpha: f32) {
+        self.push(&format!("<g opacity=\"{}\">", num(f64::from(alpha))));
+    }
+
+    fn end_opacity(&mut self) {
+        self.push("</g>");
+    }
+
     fn dimensions(&self) -> (u32, u32) {
         (self.width, self.height)
     }

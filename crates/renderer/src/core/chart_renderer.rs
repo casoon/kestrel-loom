@@ -36,6 +36,9 @@ pub struct IndicatorPane {
     /// Ausgeblendet: nicht gezeichnet, ohne Höhe, nicht in der Autoskalierung und nicht
     /// in den Werten. Die Werte laufen weiter, damit Einblenden sofort wirkt.
     pub hidden: bool,
+    /// Deckkraft der Linien, 0–1: blendet einen Indikator ein oder aus, ohne die Skala
+    /// des Panes zu ändern. Titel, Achse und Gitter bleiben voll sichtbar.
+    pub opacity: f32,
     /// Fest vergebener erster Paletteneintrag eines Overlays (siehe [`assign_color_slot`]).
     /// `None`: die Farbe folgt der Position unter den Overlays.
     pub color_slot: Option<usize>,
@@ -121,6 +124,7 @@ impl IndicatorPane {
             height_fraction,
             series: IndicatorSeries::new(indicator_id, params)?,
             hidden: false,
+            opacity: 1.0,
             color_slot: None,
         })
     }
@@ -1123,6 +1127,10 @@ fn render_overlay_indicators(
         .filter(|pane| pane.placement() == IndicatorPlacement::Overlay && !pane.hidden)
     {
         let slot = color_slot(indicator_panes, pane);
+        let faded = pane.opacity < 1.0;
+        if faded {
+            renderer.begin_opacity(pane.opacity);
+        }
         for (index, line) in pane.series.lines().enumerate() {
             let segments = visible_segments(line, &visible_time);
             draw_line_shape(
@@ -1134,6 +1142,9 @@ fn render_overlay_indicators(
                 1.4,
                 &|value| vp.price_to_y(value),
             );
+        }
+        if faded {
+            renderer.end_opacity();
         }
     }
 }
@@ -1440,6 +1451,10 @@ fn render_indicator_panes(
                 // Linien dürfen an Ober- und Unterkante etwas überstehen wie ohne Aufbau.
                 set_reveal_clip(state, renderer, top, pane_h);
             }
+            let faded = pane.opacity < 1.0;
+            if faded {
+                renderer.begin_opacity(pane.opacity);
+            }
             for (index, (line, segments)) in pane.series.lines().zip(&lines).enumerate() {
                 draw_line_shape(
                     renderer,
@@ -1450,6 +1465,9 @@ fn render_indicator_panes(
                     if index == 0 { 1.6 } else { 1.2 },
                     &value_to_y,
                 );
+            }
+            if faded {
+                renderer.end_opacity();
             }
             if state.options.reveal.is_some() {
                 renderer.clear_clip();

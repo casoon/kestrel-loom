@@ -1024,7 +1024,7 @@ impl ChartState {
 /// glatten Schritt der Achse — oberste und unterste Gitterlinie liegen am Rand der
 /// Zeichenfläche. Eine Spanne von null (eine einzelne Doji-Kerze) bekommt einen
 /// Mindestabstand, sonst teilte die Preisabbildung durch null.
-fn padded_price_range(candles: &[Candle], extra: Option<(f64, f64)>) -> PriceRange {
+pub(crate) fn padded_price_range(candles: &[Candle], extra: Option<(f64, f64)>) -> PriceRange {
     let (mut low, mut high) = (f64::MAX, f64::MIN);
     for candle in candles {
         low = low.min(candle.l);

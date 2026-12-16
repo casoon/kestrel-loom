@@ -55,6 +55,7 @@ JSON, `camelCase`. Only `candles` is required.
 | `htf` | as `htf.set`; the timeframe must be higher than `timeframe` |
 | `tools` | drawings, see below |
 | `visible` | `{ from?, to? }` in seconds, or `{ lastBars }`; default fits all candles |
+| `priceScale` | `{ min, max }` fixed, or `{ fit: 'visible' | 'all' }`; see "Camera moves" |
 | `presentation` | `{ scale?, fontFamily?, quiet?, softCandles? }`, see below |
 | `candleWidth` | candle body as a share of the bar spacing, 0.1–0.95; default from the zoom (0.8 with a presentation profile) |
 | `timeLabels` | time axis `iso` (default, `01-06`, `2020-02`) or `de` (`6. Jan.`, `Feb. 2020`) |
@@ -123,6 +124,26 @@ takes the same object as `view.explain({ zones, focus, callouts, source })`.
   before, `"RSI 76,3"`.
 - **`source`** is a small line at the bottom left of the price chart, for where the data
   comes from.
+
+### Camera moves
+
+For a video, the description is rendered once per frame, and every value may change a
+little from one frame to the next:
+
+- **`visible: { fromBar, toBar }`** sets the view in bar indices of the whole series,
+  fractions allowed: `{ fromBar: 120.35, toBar: 180.35 }` stands a third of a bar further
+  right than `120`. Both are required, `toBar` at least one bar after `fromBar`.
+- **`priceScale`** keeps the price axis still while the view moves. By default the axis
+  fits the visible bars and jumps whenever a high or low enters or leaves the view.
+  `{ fit: 'all' }` fits the whole series; `{ min, max }` sets the range outright, for
+  example eased between two values by the caller.
+- **`opacity`** on an indicator (`{ name: 'rsi', opacity: 0.4 }`) fades its lines in or
+  out; title, axis and scale stay. Zones and callouts fade through the alpha of their
+  colour (`#8f5a0966`). The live chart takes `view.indicators.opacity(id, value)`.
+
+Nothing is kept between two calls: the same description gives the same SVG. A 1080p frame
+takes about 2 ms with 300 bars and 10–30 ms with 5,000 (release build, measured through
+the WebAssembly module in Node).
 
 ### Reveal
 

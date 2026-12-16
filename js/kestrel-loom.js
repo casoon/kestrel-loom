@@ -825,6 +825,8 @@ export async function createChart(canvas, options = {}) {
        * rechnet weiter; Einblenden wirkt sofort. Gelesen wird `visible` in `lines()`.
        */
       visible: (id, on) => chart.setIndicatorVisible(id, on !== false),
+      /** Deckkraft der Linien einer Instanz (0–1); `true`, wenn es die ID gibt. */
+      opacity: (id, value) => chart.setIndicatorOpacity(id, Number(value)),
       /**
        * Verschiebt eine Instanz an die Stelle `toIndex` der Liste aus `lines()` (0 = erste,
        * zu große Werte = ans Ende); `true`, wenn es die ID gibt. Bei Overlays ist das die

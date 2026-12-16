@@ -1776,6 +1776,26 @@ impl WasmChart {
         true
     }
 
+    /// Deckkraft der Linien einer Instanz (0–1) zum Ein- und Ausblenden; Titel, Achse und
+    /// Skala bleiben. `true`, wenn es die ID gibt.
+    #[wasm_bindgen(js_name = setIndicatorOpacity)]
+    pub fn set_indicator_opacity(&mut self, pane_id: &str, opacity: f32) -> bool {
+        let Some(pane) = self
+            .indicator_panes
+            .iter_mut()
+            .find(|pane| pane.pane_id == pane_id)
+        else {
+            return false;
+        };
+        pane.opacity = if opacity.is_finite() {
+            opacity.clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
+        self.state.mark_dirty();
+        true
+    }
+
     /// Verschiebt eine Instanz an die Stelle `to_index` der Liste aus `getIndicatorLines`
     /// (0 = erste; zu große Werte meinen das Ende). Bei Overlays ist die Reihenfolge die
     /// Zeichenreihenfolge (später = oben), bei eigenen Panes die senkrechte. Farben bleiben.

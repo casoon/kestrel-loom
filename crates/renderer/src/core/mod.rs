@@ -51,6 +51,7 @@ pub use chart_renderer::{
     scene_from_indicator_panes, update_indicator_panes, CompareSymbol, IndicatorPane, LineValue,
     RenderExtras,
 };
+pub(crate) use chart_state::padded_price_range;
 pub use chart_state::{
     ChartOptions, ChartState, CrosshairState, InteractionState, MagnetMode, Palette, PriceFormat,
     Reveal, EXTRA_LINE_COLORS,
