@@ -134,7 +134,8 @@ export const snapshot = {
    * @param {object} spec  `{ candles, timeframe?, theme?, palette?, candleStyle?,
    *   showVolume?, showGrid?, showLastPrice?, showScrollbar?, logScale?,
    *   timezoneOffsetMinutes?, indicators?, markers?, priceLines?, regime?, scoreStrip?,
-   *   htf?, tools?, visible? }`
+   *   htf?, tools?, visible?, presentation? }` — `presentation: { scale?, fontFamily?,
+   *   quiet? }` vergrößert das ganze Bild gleichmäßig und beruhigt es für Videos
    *   — Felder und Formate siehe `docs/guides/snapshots.md`
    * @param {object} [opts]
    * @param {number} [opts.width=800]
@@ -718,6 +719,8 @@ export async function createChart(canvas, options = {}) {
       theme: (isDark) => chart.setTheme(isDark),
       // Eigene Farben zur Laufzeit; stellt `theme()` danach wieder auf Standard.
       palette: (colors) => chart.setPalette(JSON.stringify(colors)),
+      /** Schriftfamilie aller Beschriftungen (CSS); ohne Angabe wieder die Standardschrift. */
+      font: (family) => chart.setFontFamily(family ?? undefined),
       info: () => parse(chart.getViewportInfo(), null),
       /** Zeitrahmen lesen oder wechseln (`'1m'`, `'5m'`, `'1h'`, …); danach `data.set` mit seinen Kerzen. */
       timeframe: (tf) => (tf === undefined ? chart.getTimeframe() : chart.setTimeframe(tf)),

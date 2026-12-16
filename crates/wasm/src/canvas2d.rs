@@ -22,6 +22,8 @@ pub struct Canvas2DRenderer {
     /// Zuletzt gesetzte Schrift; `set_font` je Textaufruf wäre je Frame ein
     /// Dutzend unnötiger Übergänge.
     last_font: String,
+    /// Schriftfamilie der Beschriftungen (`set_font_family`).
+    font_family: String,
     /// Zuletzt gesetzte Füll- und Strichfarbe. Jeder Wechsel kostet einen Farbtext
     /// und einen Übergang nach JavaScript; gleiche Farben hintereinander (alle Kerzen
     /// einer Richtung, Gitterlinien) sparen beides.
@@ -64,6 +66,7 @@ impl Canvas2DRenderer {
             media_space,
             background: Color::rgba(0, 0, 0, 1.0),
             last_font: String::new(),
+            font_family: FONT_FAMILY.to_string(),
             last_fill: None,
             last_stroke: None,
         })
@@ -268,7 +271,7 @@ impl Canvas2DRenderer {
     }
 
     fn apply_font(&mut self, size: f32) {
-        let font = format!("{}px {}", size, FONT_FAMILY);
+        let font = format!("{}px {}", size, self.font_family);
         if font != self.last_font {
             self.ctx.set_font(&font);
             self.last_font = font;
@@ -560,6 +563,12 @@ impl Renderer for Canvas2DRenderer {
 
     fn end_frame(&mut self) {
         // Nothing to do for Canvas 2D
+    }
+
+    fn set_font_family(&mut self, family: Option<&str>) {
+        // `apply_font` vergleicht die ganze Schriftangabe; eine neue Familie setzt sich
+        // so beim nächsten Text von selbst durch.
+        self.font_family = family.unwrap_or(FONT_FAMILY).to_string();
     }
 
     fn clear(&mut self, color: Color) {

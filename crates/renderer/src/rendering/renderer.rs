@@ -150,6 +150,10 @@ pub trait Renderer {
     /// Clear the canvas with a color
     fn clear(&mut self, color: Color);
 
+    /// Schriftfamilie für alle folgenden Beschriftungen; `None` stellt die
+    /// Standardschrift wieder her. Renderer ohne Text ignorieren den Aufruf.
+    fn set_font_family(&mut self, _family: Option<&str>) {}
+
     /// Draw a line
     fn draw_line(&mut self, x1: f64, y1: f64, x2: f64, y2: f64, color: Color, width: f32);
 

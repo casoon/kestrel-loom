@@ -96,7 +96,35 @@ pub struct SnapshotSpec {
     /// Sichtbarer Ausschnitt; ohne Angabe passt der Chart alle Kerzen ein.
     #[serde(default)]
     pub visible: Option<VisibleSpec>,
+    /// Präsentationsprofil für Bilder in Videos und Vorträgen.
+    #[serde(default)]
+    pub presentation: Option<PresentationSpec>,
 }
+
+/// Präsentationsprofil: dasselbe Bild, groß lesbar und ruhig.
+///
+/// `scale` zeichnet in einer um diesen Faktor kleineren logischen Fläche und vergrößert
+/// das ganze Bild über den `viewBox`: Schrift, Striche, Marker und Abstände wachsen
+/// gleichmäßig, und die Achsen tragen entsprechend weniger Beschriftungen. Ein 1920 ×
+/// 1080-Bild mit `scale: 2` hat Achsenschrift von 22 px statt 11 px.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PresentationSpec {
+    /// Vergrößerung, 0,5 bis 8. Standard 1.
+    #[serde(default)]
+    pub scale: Option<f64>,
+    /// Schriftfamilie aller Beschriftungen in CSS-Schreibweise.
+    #[serde(default)]
+    pub font_family: Option<String>,
+    /// Ruhige Grundeinstellung: keine Marke des letzten Kurses, kein Volumen, keine
+    /// Zeitleiste. Ausdrückliche Felder der Beschreibung (`showLastPrice` …) gelten
+    /// trotzdem. Standard `true`, sobald ein Profil angegeben ist.
+    #[serde(default)]
+    pub quiet: Option<bool>,
+}
+
+/// Kleinste und größte Vergrößerung des Präsentationsprofils.
+const SCALE_RANGE: std::ops::RangeInclusive<f64> = 0.5..=8.0;
 
 /// Ein Indikator mit Parametern, wie bei `addIndicatorInstance`.
 #[derive(Debug, Clone, Deserialize)]
@@ -193,6 +221,8 @@ fn node(time: i64, price: f64) -> ToolNode {
 pub struct SnapshotScene {
     pub state: ChartState,
     pub indicator_panes: Vec<IndicatorPane>,
+    /// Ausgabegröße des Bildes; bei einem Präsentationsprofil größer als der Viewport.
+    pub output_size: (u32, u32),
 }
 
 impl SnapshotScene {
@@ -203,6 +233,18 @@ impl SnapshotScene {
         if width == 0 || height == 0 {
             return Err("Bildgröße muss größer als 0 sein".to_string());
         }
+        let presentation = spec.presentation.as_ref();
+        let scale = presentation.and_then(|p| p.scale).unwrap_or(1.0);
+        if !SCALE_RANGE.contains(&scale) {
+            return Err(format!("Ungültige Vergrößerung: {scale} (0,5 bis 8)"));
+        }
+        let font_family = match presentation.and_then(|p| p.font_family.as_deref()) {
+            Some(f) if f.trim().is_empty() => return Err("Leere Schriftfamilie".to_string()),
+            other => other.map(|f| f.trim().to_string()),
+        };
+        let output_size = (width, height);
+        let width = ((f64::from(width) / scale).round() as u32).max(1);
+        let height = ((f64::from(height) / scale).round() as u32).max(1);
         let timeframe = match spec.timeframe.as_deref() {
             None => Timeframe::H1,
             Some(name) => {
@@ -212,6 +254,12 @@ impl SnapshotScene {
 
         let mut state = ChartState::new(width, height, timeframe);
         state.options.show_scrollbar = spec.show_scrollbar.unwrap_or(false);
+        if presentation.is_some_and(|p| p.quiet.unwrap_or(true)) {
+            state.options.show_last_price = false;
+            state.options.show_volume = false;
+            state.options.show_crosshair = false;
+        }
+        state.options.font_family = font_family;
         match spec.theme.as_deref() {
             None | Some("dark") => state.options.apply_theme(true),
             Some("light") => state.options.apply_theme(false),
@@ -274,6 +322,7 @@ impl SnapshotScene {
         Ok(Self {
             state,
             indicator_panes,
+            output_size,
         })
     }
 
@@ -283,7 +332,10 @@ impl SnapshotScene {
             indicator_panes: &self.indicator_panes,
             ..RenderExtras::default()
         };
-        render_state_svg(&mut self.state, &extras)
+        let dims = self.state.viewport.dimensions;
+        let renderer = SvgRenderer::new(dims.width, dims.height)
+            .with_output_size(self.output_size.0, self.output_size.1);
+        render_into(&mut self.state, &extras, renderer)
     }
 }
 
@@ -357,7 +409,10 @@ fn add_tool(state: &mut ChartState, tool: &ToolSpec, index: usize) {
 /// sauber oder schmutzig wie vorher — ein Bild darf dem Canvas keinen Frame stehlen.
 pub fn render_state_svg(state: &mut ChartState, extras: &RenderExtras) -> String {
     let dims = state.viewport.dimensions;
-    let mut renderer = SvgRenderer::new(dims.width, dims.height);
+    render_into(state, extras, SvgRenderer::new(dims.width, dims.height))
+}
+
+fn render_into(state: &mut ChartState, extras: &RenderExtras, mut renderer: SvgRenderer) -> String {
     let was_dirty = state.is_dirty();
     state.mark_dirty();
     render_chart(state, extras, &mut renderer);

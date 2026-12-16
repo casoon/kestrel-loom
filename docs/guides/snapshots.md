@@ -42,7 +42,7 @@ JSON, `camelCase`. Only `candles` is required.
 | `candles` | `[{ time, o, h, l, c, v }]`, oldest first, `time` in seconds |
 | `timeframe` | `1m` … `1M`, default `1h` |
 | `theme` | `dark` (default) or `light` |
-| `palette` | `{ bg, grid, text, up, down, line, crosshair, unchanged }` as hex, like `view.palette` |
+| `palette` | `{ bg, grid, text, up, down, line, line2 … line8, crosshair, unchanged }` as hex, like `view.palette`; `line` … `line8` colour the indicator lines in order |
 | `candleStyle` | `candlestick` (default), `ohlc`, `hollow`, `line`, `area`, `heikinashi`, `renko[:size]` |
 | `showVolume`, `showGrid`, `showLastPrice`, `logScale` | switches |
 | `showScrollbar` | the time scrollbar; off in images unless set |
@@ -55,6 +55,7 @@ JSON, `camelCase`. Only `candles` is required.
 | `htf` | as `htf.set`; the timeframe must be higher than `timeframe` |
 | `tools` | drawings, see below |
 | `visible` | `{ from?, to? }` in seconds, or `{ lastBars }`; default fits all candles |
+| `presentation` | `{ scale?, fontFamily?, quiet? }`, see below |
 
 Drawings are tagged by `type`; every one takes an optional `id`:
 
@@ -66,6 +67,28 @@ Drawings are tagged by `type`; every one takes an optional `id`:
 | `text` | `time`, `price`, `text` |
 
 The price range follows the visible candles (and overlay bands), as in the live chart.
+
+### Presentation profile
+
+For images in videos and talks. `scale` (0.5–8, default 1) lays the chart out on a surface
+smaller by that factor and enlarges the whole image through the `viewBox`: type, strokes,
+markers and margins grow together, and the axes carry correspondingly fewer labels. A
+1920 × 1080 image with `scale: 2` has 22 px axis labels instead of 11 px. `fontFamily`
+sets the typeface of every label in CSS notation (the live chart: `view.font`). `quiet`
+(default `true` once a profile is given) drops the last-price tag, volume and crosshair;
+fields set explicitly in the description, such as `showLastPrice`, still win.
+
+```js
+const svg = await snapshot.svg({
+  candles, timeframe: '1d', theme: 'light', candleStyle: 'line',
+  palette: { bg: '#fbf8f1', text: '#1d1a16', up: '#2f7466', line: '#028baa' },
+  indicators: [{ name: 'rsi', params: { period: 14 } }],
+  presentation: { scale: 2, fontFamily: 'Newsreader, Georgia, serif' },
+}, { width: 1920, height: 1080 });
+```
+
+The text in an SVG is drawn by whoever displays it: the font must be available there
+(loaded on the page, or embedded by the rasteriser).
 
 ## From the live chart
 

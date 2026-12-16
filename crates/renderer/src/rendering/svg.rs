@@ -28,6 +28,11 @@ pub const FONT_FAMILY: &str = "Inter, ui-sans-serif, system-ui, -apple-system, s
 pub struct SvgRenderer {
     width: u32,
     height: u32,
+    /// Ausgabegröße in Pixeln; weicht sie von `width` × `height` ab, skaliert der
+    /// `viewBox` das ganze Bild – Schrift, Striche und Abstände gleichmäßig.
+    out_width: u32,
+    out_height: u32,
+    font_family: String,
     defs: String,
     body: String,
     clip_count: u32,
@@ -41,12 +46,24 @@ impl SvgRenderer {
         Self {
             width,
             height,
+            out_width: width,
+            out_height: height,
+            font_family: FONT_FAMILY.to_string(),
             defs: String::new(),
             body: String::new(),
             clip_count: 0,
             clip_open: 0,
             background: Color::rgba(0, 0, 0, 1.0),
         }
+    }
+
+    /// Gibt das Bild in `width` × `height` Pixeln aus; gezeichnet wird weiter in der
+    /// Größe aus [`SvgRenderer::new`]. Ein Präsentationsbild zeichnet so in einer
+    /// kleineren logischen Fläche und wird als Ganzes vergrößert.
+    pub fn with_output_size(mut self, width: u32, height: u32) -> Self {
+        self.out_width = width;
+        self.out_height = height;
+        self
     }
 
     /// Das fertige Dokument. Ein noch offener Beschnitt wird geschlossen.
@@ -58,7 +75,9 @@ impl SvgRenderer {
         let mut out = String::with_capacity(self.body.len() + self.defs.len() + 256);
         let _ = writeln!(
             out,
-            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{w}\" height=\"{h}\" viewBox=\"0 0 {w} {h}\">",
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{ow}\" height=\"{oh}\" viewBox=\"0 0 {w} {h}\">",
+            ow = self.out_width,
+            oh = self.out_height,
             w = self.width,
             h = self.height
         );
@@ -281,6 +300,10 @@ impl Renderer for SvgRenderer {
 
     fn end_frame(&mut self) {}
 
+    fn set_font_family(&mut self, family: Option<&str>) {
+        self.font_family = family.unwrap_or(FONT_FAMILY).to_string();
+    }
+
     fn clear(&mut self, color: Color) {
         self.background = color;
         self.push(&format!(
@@ -425,7 +448,7 @@ impl Renderer for SvgRenderer {
             "<text x=\"{}\" y=\"{}\" font-family=\"{}\" font-size=\"{}\" text-anchor=\"{}\"{}>{}</text>",
             num(x),
             num(y + baseline_shift(baseline, size)),
-            FONT_FAMILY,
+            escape(&self.font_family),
             num(f64::from(size)),
             anchor(align),
             fill_attrs(color),
@@ -449,7 +472,7 @@ impl Renderer for SvgRenderer {
             "<text x=\"{}\" y=\"{}\" font-family=\"{}\" font-size=\"{}\" text-anchor=\"{}\"{}{} stroke-linejoin=\"round\" paint-order=\"stroke\">{}</text>",
             num(x),
             num(y + baseline_shift(baseline, size)),
-            FONT_FAMILY,
+            escape(&self.font_family),
             num(f64::from(size)),
             anchor(align),
             fill_attrs(color),

@@ -346,6 +346,7 @@ pub fn render_chart(state: &mut ChartState, extras: &RenderExtras, renderer: &mu
     if !state.is_dirty() {
         return;
     }
+    renderer.set_font_family(state.options.font_family.as_deref());
 
     // Auto-Skalierung vor allem, was Preise abbildet; bei gesperrter Skala ein No-op.
     // Overlay-Indikatoren (Bänder, Kanäle) zählen mit, sonst ragen sie aus dem Bild.
@@ -1000,12 +1001,21 @@ fn line_color(index: usize, dark: bool) -> Color {
     Color::rgba(r, g, b, if index == 0 { 0.95 } else { 0.85 })
 }
 
-/// Farbe der n-ten Indikatorlinie: die erste folgt einer gesetzten Palette, sonst
-/// gilt die Linienpalette des Themes.
+/// Farbe der n-ten Indikatorlinie: die ersten acht folgen einer gesetzten Palette
+/// (`line`, `line2` … `line8`), sonst gilt die Linienpalette des Themes.
 fn series_color(state: &ChartState, index: usize) -> Color {
-    match (index, state.options.line_color) {
-        (0, Some(color)) => color.with_alpha(0.95),
-        _ => line_color(index, is_dark(state)),
+    let own = match index {
+        0 => state.options.line_color,
+        n => state
+            .options
+            .extra_line_colors
+            .get(n - 1)
+            .copied()
+            .flatten(),
+    };
+    match own {
+        Some(color) => color.with_alpha(if index == 0 { 0.95 } else { 0.85 }),
+        None => line_color(index, is_dark(state)),
     }
 }
 

@@ -11,6 +11,9 @@ This file was started after 0.1.0; the entries for 0.2.0 are drawn from the git 
 
 ### Added
 
+- **Snapshots:** `presentation: { scale, fontFamily, quiet }` in the description renders a video-ready image: the chart is laid out on a surface smaller by `scale` and the SVG's `viewBox` enlarges type, strokes, markers and margins together; `quiet` drops last-price tag, volume and crosshair unless set explicitly. See the snapshots guide.
+- **Styling:** `view.font(family)` (façade `setFontFamily`) sets the typeface of every label, on the canvas and in `snapshotSvg`.
+- **Styling:** palettes take `line2` … `line8` for the second to eighth indicator line; unset slots keep the theme's line palette.
 - **Indicators:** `indicators.visible(id, on)` hides or shows an instance: a hidden one is not drawn, takes no height, does not count for the price auto-scale and is left out of `valuesAt`, the crosshair values and `describe()`, but keeps computing so showing it again is instant. `lines()` reports `visible` per instance.
 - **Indicators:** `indicators.move(id, toIndex)` reorders instances: the draw order for overlays (later on top) and the vertical order for own panes; `lines()` lists them in the current order.
 - **Indicators:** the shared state keeps the order and the hidden flag of every instance (`hidden`, `colorSlot`); states without them still import as visible.

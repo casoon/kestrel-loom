@@ -610,8 +610,8 @@ impl WasmChart {
     }
 
     /// Eigene Farben setzen, ohne Neuaufbau. `json` ist ein Objekt mit beliebigen
-    /// der Felder `bg`, `grid`, `text`, `up`, `down`, `line`, `crosshair`,
-    /// `unchanged`; Werte sind Hex-Farben (`#rrggbb` oder `#rrggbbaa`). Nicht
+    /// der Felder `bg`, `grid`, `text`, `up`, `down`, `line`, `line2` … `line8`,
+    /// `crosshair`, `unchanged`; Werte sind Hex-Farben (`#rrggbb` oder `#rrggbbaa`). Nicht
     /// genannte Felder bleiben, wie sie sind; `setTheme` stellt die Standardfarben
     /// des Themes wieder her.
     #[wasm_bindgen(js_name = setPalette)]
@@ -620,6 +620,17 @@ impl WasmChart {
         self.state.options.apply_palette(&palette);
         self.state.mark_dirty();
         Ok(())
+    }
+
+    /// Schriftfamilie aller Beschriftungen in CSS-Schreibweise (etwa
+    /// `"Newsreader, Georgia, serif"`); leer oder `undefined` stellt die Standardschrift
+    /// wieder her. Gilt für Canvas und `snapshotSvg`.
+    #[wasm_bindgen(js_name = setFontFamily)]
+    pub fn set_font_family(&mut self, family: Option<String>) {
+        self.state.options.font_family = family
+            .map(|f| f.trim().to_string())
+            .filter(|f| !f.is_empty());
+        self.state.mark_dirty();
     }
 
     /// Volumen unten in der Preis-Pane ein- oder ausschalten. Aus ist der Standard:

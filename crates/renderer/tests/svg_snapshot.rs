@@ -15,7 +15,8 @@ use kestrel_loom::core::{
 };
 use kestrel_loom::primitives::Color;
 use kestrel_loom::snapshot::{
-    render_svg, render_svg_json, IndicatorSpec, SnapshotScene, SnapshotSpec, ToolSpec, VisibleSpec,
+    render_svg, render_svg_json, IndicatorSpec, PresentationSpec, SnapshotScene, SnapshotSpec,
+    ToolSpec, VisibleSpec,
 };
 use kestrel_loom::{BatchRenderer, RenderCommand};
 
@@ -455,4 +456,113 @@ fn the_higher_timeframe_comes_through_the_json_entry_point() {
     // Nicht höher als der Chart, oder unbekannt: ein Fehler statt eines stillen Bildes.
     assert!(render_svg_json(&json.replace("\"1h\"", "\"5m\""), 400, 300).is_err());
     assert!(render_svg_json(&json.replace("\"outline\"", "\"fancy\""), 400, 300).is_err());
+}
+
+// --- Präsentationsprofil -------------------------------------------------------------
+
+fn presented(scale: f64, quiet: Option<bool>) -> SnapshotSpec {
+    let mut spec = base_spec(120);
+    spec.indicators = vec![IndicatorSpec {
+        name: "rsi".to_string(),
+        params: Default::default(),
+        id: None,
+        height: None,
+    }];
+    spec.presentation = Some(PresentationSpec {
+        scale: Some(scale),
+        font_family: None,
+        quiet,
+    });
+    spec
+}
+
+/// Alles nach der ersten Zeile: der Kopf trägt Ausgabegröße und `viewBox`.
+fn body(svg: &str) -> &str {
+    svg.split_once('\n').expect("Kopfzeile").1
+}
+
+#[test]
+fn the_presentation_scale_enlarges_the_whole_image_uniformly() {
+    let big = render_svg(&presented(2.0, Some(false)), 1600, 800).unwrap();
+    assert!(
+        big.starts_with(r#"<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="800" viewBox="0 0 800 400">"#),
+        "{}",
+        big.lines().next().unwrap()
+    );
+    // Derselbe Inhalt wie ohne Profil in halber Größe: alles wächst gemeinsam.
+    let mut plain = presented(1.0, Some(false));
+    plain.presentation = None;
+    let small = render_svg(&plain, 800, 400).unwrap();
+    assert_eq!(body(&big), body(&small));
+    check_well_formed(&big);
+}
+
+#[test]
+fn the_presentation_font_family_reaches_every_label() {
+    let mut spec = presented(1.0, None);
+    spec.presentation.as_mut().unwrap().font_family =
+        Some("'Newsreader', Georgia, serif".to_string());
+    let svg = render_svg(&spec, 800, 400).unwrap();
+    assert!(svg.contains(r#"font-family="&apos;Newsreader&apos;, Georgia, serif""#));
+    assert!(!svg.contains("Inter"), "keine Standardschrift mehr");
+    check_well_formed(&svg);
+}
+
+#[test]
+fn a_quiet_profile_drops_the_busy_parts_unless_asked_for() {
+    let scene = SnapshotScene::build(&presented(2.0, None), 800, 400).unwrap();
+    assert!(!scene.state.options.show_last_price);
+    assert!(!scene.state.options.show_volume);
+    assert!(!scene.state.options.show_crosshair);
+
+    let mut spec = presented(2.0, None);
+    spec.show_last_price = Some(true);
+    let scene = SnapshotScene::build(&spec, 800, 400).unwrap();
+    assert!(
+        scene.state.options.show_last_price,
+        "ausdrückliches Feld gewinnt"
+    );
+
+    let scene = SnapshotScene::build(&presented(2.0, Some(false)), 800, 400).unwrap();
+    assert!(scene.state.options.show_last_price);
+}
+
+#[test]
+fn a_bad_presentation_is_an_error() {
+    let err = |json: &str| render_svg_json(json, 400, 300).unwrap_err();
+    assert!(err(r#"{"candles": [], "presentation": {"scale": 0.2}}"#).contains("Vergrößerung"));
+    assert!(err(r#"{"candles": [], "presentation": {"scale": 9}}"#).contains("Vergrößerung"));
+    assert!(err(r#"{"candles": [], "presentation": {"fontFamily": " "}}"#).contains("Schrift"));
+    assert!(err(r#"{"candles": [], "presentation": {"zoom": 2}}"#).contains("zoom"));
+}
+
+#[test]
+fn palette_line_slots_colour_the_lines_in_order() {
+    let mut spec = base_spec(120);
+    spec.theme = Some("light".to_string());
+    spec.palette = [
+        ("line".to_string(), "#028baa".to_string()),
+        ("line2".to_string(), "#b45309".to_string()),
+        ("line3".to_string(), "#6d28d9".to_string()),
+    ]
+    .into_iter()
+    .collect();
+    spec.indicators = vec![IndicatorSpec {
+        name: "bollinger".to_string(),
+        params: Default::default(),
+        id: None,
+        height: None,
+    }];
+    let scene = SnapshotScene::build(&spec, 800, 400).unwrap();
+    let pane = &scene.indicator_panes[0];
+    let colors: Vec<(u8, u8, u8)> = pane
+        .line_colors(&scene.state, &scene.indicator_panes)
+        .iter()
+        .map(|(_, _, c)| (c.r, c.g, c.b))
+        .collect();
+    assert_eq!(colors[..3], [(2, 139, 170), (180, 83, 9), (109, 40, 217)]);
+
+    let err = |json: &str| render_svg_json(json, 400, 300).unwrap_err();
+    assert!(err(r##"{"candles": [], "palette": {"line9": "#000000"}}"##).contains("line9"));
+    assert!(err(r##"{"candles": [], "palette": {"line1": "#000000"}}"##).contains("line1"));
 }

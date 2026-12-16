@@ -52,6 +52,7 @@ pub use chart_renderer::{
 };
 pub use chart_state::{
     ChartOptions, ChartState, CrosshairState, InteractionState, MagnetMode, Palette, PriceFormat,
+    EXTRA_LINE_COLORS,
 };
 pub use config::ChartConfig;
 pub use describe::{data_table, describe_chart, DataTable, Detail, Lang};

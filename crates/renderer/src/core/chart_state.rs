@@ -50,6 +50,9 @@ impl PriceFormat {
     }
 }
 
+/// Zahl der eigenen Linienfarben nach der ersten (`line2` … `line8`).
+pub const EXTRA_LINE_COLORS: usize = 7;
+
 /// Chart configuration
 #[derive(Debug, Clone)]
 pub struct ChartOptions {
@@ -62,6 +65,9 @@ pub struct ChartOptions {
     pub unchanged_color: Color,
     /// Farbe der ersten Indikatorlinie; `None` nimmt die Linienpalette des Themes.
     pub line_color: Option<Color>,
+    /// Farben der zweiten bis achten Indikatorlinie (`line2` … `line8`); `None` nimmt
+    /// die Linienpalette des Themes.
+    pub extra_line_colors: [Option<Color>; EXTRA_LINE_COLORS],
     pub candle_style: CandleStyle,
     pub show_grid: bool,
     pub show_crosshair: bool,
@@ -72,6 +78,9 @@ pub struct ChartOptions {
     pub show_scrollbar: bool,
     /// Letzter Schlusskurs als gestrichelte Linie mit Marke an der Preisachse.
     pub show_last_price: bool,
+    /// Schriftfamilie aller Beschriftungen in CSS-Schreibweise; `None` nimmt die
+    /// Standardschrift des Renderers.
+    pub font_family: Option<String>,
 }
 
 impl Default for ChartOptions {
@@ -85,6 +94,7 @@ impl Default for ChartOptions {
             bearish_color: Color::rgba(229, 72, 77, 1.0),
             unchanged_color: Color::rgba(169, 180, 199, 1.0), // Doji
             line_color: None,
+            extra_line_colors: [None; EXTRA_LINE_COLORS],
             candle_style: CandleStyle::Candlestick,
             show_grid: true,
             show_crosshair: true,
@@ -95,6 +105,7 @@ impl Default for ChartOptions {
             show_sessions: false,
             show_scrollbar: true,
             show_last_price: true,
+            font_family: None,
         }
     }
 }
@@ -119,6 +130,8 @@ pub struct Palette {
     pub crosshair: Option<Color>,
     /// Kerze unverändert (Doji)
     pub unchanged: Option<Color>,
+    /// Zweite bis achte Indikatorlinie (`line2` … `line8`)
+    pub lines: [Option<Color>; EXTRA_LINE_COLORS],
 }
 
 impl Palette {
@@ -144,7 +157,10 @@ impl Palette {
                 "line" => &mut palette.line,
                 "crosshair" => &mut palette.crosshair,
                 "unchanged" => &mut palette.unchanged,
-                other => return Err(format!("Palette: unbekanntes Feld {other}")),
+                other => match line_slot(other) {
+                    Some(i) => &mut palette.lines[i],
+                    None => return Err(format!("Palette: unbekanntes Feld {other}")),
+                },
             };
             *slot = Some(color);
         }
@@ -177,6 +193,7 @@ impl ChartOptions {
             self.unchanged_color = Color::rgba(102, 112, 133, 1.0);
         }
         self.line_color = None;
+        self.extra_line_colors = [None; EXTRA_LINE_COLORS];
     }
 
     /// Übernimmt die gesetzten Farben der Palette.
@@ -205,7 +222,18 @@ impl ChartOptions {
         if let Some(c) = palette.unchanged {
             self.unchanged_color = c;
         }
+        for (slot, color) in self.extra_line_colors.iter_mut().zip(palette.lines) {
+            if color.is_some() {
+                *slot = color;
+            }
+        }
     }
+}
+
+/// `line2` … `line8` → Platz 0 … 6 in [`Palette::lines`].
+fn line_slot(key: &str) -> Option<usize> {
+    let n: usize = key.strip_prefix("line")?.parse().ok()?;
+    (2..=EXTRA_LINE_COLORS + 1).contains(&n).then(|| n - 2)
 }
 
 /// Crosshair state
