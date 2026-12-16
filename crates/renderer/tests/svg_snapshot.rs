@@ -11,11 +11,12 @@
 
 use kestrel_loom::core::{
     render_chart, Candle, CandleGenerator, GeneratorConfig, Marker, MarkerPosition, MarkerShape,
-    PriceLine, PriceLineStyle, Timeframe,
+    PriceLine, PriceLineStyle, Reveal, Timeframe,
 };
 use kestrel_loom::primitives::Color;
 use kestrel_loom::snapshot::{
-    render_svg, render_svg_json, IndicatorSpec, SnapshotScene, SnapshotSpec, ToolSpec, VisibleSpec,
+    render_svg, render_svg_json, IndicatorSpec, PresentationSpec, SnapshotScene, SnapshotSpec,
+    ToolSpec, VisibleSpec,
 };
 use kestrel_loom::{BatchRenderer, RenderCommand};
 
@@ -455,4 +456,255 @@ fn the_higher_timeframe_comes_through_the_json_entry_point() {
     // Nicht höher als der Chart, oder unbekannt: ein Fehler statt eines stillen Bildes.
     assert!(render_svg_json(&json.replace("\"1h\"", "\"5m\""), 400, 300).is_err());
     assert!(render_svg_json(&json.replace("\"outline\"", "\"fancy\""), 400, 300).is_err());
+}
+
+// --- Präsentationsprofil -------------------------------------------------------------
+
+fn presented(scale: f64, quiet: Option<bool>) -> SnapshotSpec {
+    let mut spec = base_spec(120);
+    spec.indicators = vec![IndicatorSpec {
+        name: "rsi".to_string(),
+        params: Default::default(),
+        id: None,
+        height: None,
+    }];
+    spec.presentation = Some(PresentationSpec {
+        scale: Some(scale),
+        font_family: None,
+        soft_candles: None,
+        quiet,
+    });
+    spec
+}
+
+/// Alles nach der ersten Zeile: der Kopf trägt Ausgabegröße und `viewBox`.
+fn body(svg: &str) -> &str {
+    svg.split_once('\n').expect("Kopfzeile").1
+}
+
+#[test]
+fn the_presentation_scale_enlarges_the_whole_image_uniformly() {
+    let mut spec = presented(2.0, Some(false));
+    spec.presentation.as_mut().unwrap().soft_candles = Some(false);
+    let big = render_svg(&spec, 1600, 800).unwrap();
+    assert!(
+        big.starts_with(r#"<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="800" viewBox="0 0 800 400">"#),
+        "{}",
+        big.lines().next().unwrap()
+    );
+    // Derselbe Inhalt wie ohne Profil in halber Größe: alles wächst gemeinsam.
+    let mut plain = presented(1.0, Some(false));
+    plain.presentation = None;
+    plain.candle_width = Some(0.8);
+    let small = render_svg(&plain, 800, 400).unwrap();
+    assert_eq!(body(&big), body(&small));
+    check_well_formed(&big);
+}
+
+#[test]
+fn the_presentation_font_family_reaches_every_label() {
+    let mut spec = presented(1.0, None);
+    spec.presentation.as_mut().unwrap().font_family =
+        Some("'Newsreader', Georgia, serif".to_string());
+    let svg = render_svg(&spec, 800, 400).unwrap();
+    assert!(svg.contains(r#"font-family="&apos;Newsreader&apos;, Georgia, serif""#));
+    assert!(!svg.contains("Inter"), "keine Standardschrift mehr");
+    check_well_formed(&svg);
+}
+
+#[test]
+fn a_quiet_profile_drops_the_busy_parts_unless_asked_for() {
+    let scene = SnapshotScene::build(&presented(2.0, None), 800, 400).unwrap();
+    assert!(!scene.state.options.show_last_price);
+    assert!(!scene.state.options.show_volume);
+    assert!(!scene.state.options.show_crosshair);
+
+    let mut spec = presented(2.0, None);
+    spec.show_last_price = Some(true);
+    let scene = SnapshotScene::build(&spec, 800, 400).unwrap();
+    assert!(
+        scene.state.options.show_last_price,
+        "ausdrückliches Feld gewinnt"
+    );
+
+    let scene = SnapshotScene::build(&presented(2.0, Some(false)), 800, 400).unwrap();
+    assert!(scene.state.options.show_last_price);
+}
+
+#[test]
+fn a_bad_presentation_is_an_error() {
+    let err = |json: &str| render_svg_json(json, 400, 300).unwrap_err();
+    assert!(err(r#"{"candles": [], "presentation": {"scale": 0.2}}"#).contains("Vergrößerung"));
+    assert!(err(r#"{"candles": [], "presentation": {"scale": 9}}"#).contains("Vergrößerung"));
+    assert!(err(r#"{"candles": [], "presentation": {"fontFamily": " "}}"#).contains("Schrift"));
+    assert!(err(r#"{"candles": [], "presentation": {"zoom": 2}}"#).contains("zoom"));
+}
+
+#[test]
+fn palette_line_slots_colour_the_lines_in_order() {
+    let mut spec = base_spec(120);
+    spec.theme = Some("light".to_string());
+    spec.palette = [
+        ("line".to_string(), "#028baa".to_string()),
+        ("line2".to_string(), "#b45309".to_string()),
+        ("line3".to_string(), "#6d28d9".to_string()),
+    ]
+    .into_iter()
+    .collect();
+    spec.indicators = vec![IndicatorSpec {
+        name: "bollinger".to_string(),
+        params: Default::default(),
+        id: None,
+        height: None,
+    }];
+    let scene = SnapshotScene::build(&spec, 800, 400).unwrap();
+    let pane = &scene.indicator_panes[0];
+    let colors: Vec<(u8, u8, u8)> = pane
+        .line_colors(&scene.state, &scene.indicator_panes)
+        .iter()
+        .map(|(_, _, c)| (c.r, c.g, c.b))
+        .collect();
+    assert_eq!(colors[..3], [(2, 139, 170), (180, 83, 9), (109, 40, 217)]);
+
+    let err = |json: &str| render_svg_json(json, 400, 300).unwrap_err();
+    assert!(err(r##"{"candles": [], "palette": {"line9": "#000000"}}"##).contains("line9"));
+    assert!(err(r##"{"candles": [], "palette": {"line1": "#000000"}}"##).contains("line1"));
+}
+
+// --- Aufbau, Kerzenbreite, Zeitachse ---------------------------------------------------
+
+/// Breite des ersten Beschnitts im Dokument (der Beschnitt der Kerzen).
+fn first_clip(svg: &str) -> (f64, f64) {
+    let rect = svg
+        .split("<clipPath id=\"clip0\"><rect ")
+        .nth(1)
+        .expect("Beschnitt");
+    let attr = |name: &str| -> f64 {
+        rect.split(&format!("{name}=\""))
+            .nth(1)
+            .and_then(|r| r.split('"').next())
+            .and_then(|v| v.parse().ok())
+            .expect(name)
+    };
+    (attr("x"), attr("width"))
+}
+
+#[test]
+fn a_reveal_clips_the_drawing_but_keeps_the_axes_still() {
+    let full = presented(1.0, None);
+    let mut left = presented(1.0, None);
+    left.reveal = Some(Reveal {
+        from: None,
+        to: Some(59.0),
+    });
+    let mut right = presented(1.0, None);
+    right.reveal = Some(Reveal {
+        from: Some(60.0),
+        to: None,
+    });
+
+    let svg_full = render_svg(&full, 800, 400).unwrap();
+    let svg_left = render_svg(&left, 800, 400).unwrap();
+    let svg_right = render_svg(&right, 800, 400).unwrap();
+    for svg in [&svg_left, &svg_right] {
+        check_well_formed(svg);
+    }
+
+    let (x_full, w_full) = first_clip(&svg_full);
+    let (x_left, w_left) = first_clip(&svg_left);
+    let (x_right, w_right) = first_clip(&svg_right);
+    assert_eq!(x_full, 0.0);
+    assert_eq!(x_left, 0.0);
+    assert!(
+        w_left < w_full && w_left > w_full * 0.3,
+        "{w_left} von {w_full}"
+    );
+    // Bis Bar 59 und ab Bar 60 treffen sich an derselben Kante (59,5).
+    assert!((x_right - w_left).abs() < 0.02, "{x_right} gegen {w_left}");
+    assert!((x_right + w_right - w_full).abs() < 0.02);
+
+    // Die Achsen stehen still: dieselben Beschriftungen in allen drei Bildern.
+    let labels = |svg: &str| -> Vec<String> {
+        svg.lines()
+            .filter(|l| l.starts_with("<text"))
+            .map(str::to_string)
+            .collect()
+    };
+    assert_eq!(labels(&svg_full), labels(&svg_left));
+    assert_eq!(labels(&svg_full), labels(&svg_right));
+}
+
+#[test]
+fn a_growing_reveal_grows_the_drawing_monotonically() {
+    let mut last = -1.0;
+    for step in 0..=20 {
+        let mut spec = presented(1.0, None);
+        spec.reveal = Some(Reveal {
+            from: None,
+            to: Some(20.0 + step as f64 * 0.37),
+        });
+        let (_, width) = first_clip(&render_svg(&spec, 800, 400).unwrap());
+        assert!(width > last, "Schritt {step}: {width} nach {last}");
+        last = width;
+    }
+}
+
+#[test]
+fn candle_width_and_german_time_labels() {
+    let mut spec = presented(1.0, None);
+    spec.candle_width = Some(0.9);
+    let wide = SnapshotScene::build(&spec, 800, 400).unwrap();
+    assert_eq!(wide.state.viewport.bar_width_ratio, 0.9);
+    let default = SnapshotScene::build(&presented(1.0, None), 800, 400).unwrap();
+    assert_eq!(
+        default.state.viewport.bar_width_ratio, 0.8,
+        "Profil-Standard"
+    );
+
+    let mut daily = SnapshotSpec {
+        candles: CandleGenerator::new(
+            GeneratorConfig::crypto()
+                .with_seed(7)
+                .with_timeframe(Timeframe::D1),
+        )
+        .generate(90),
+        timeframe: Some("1d".to_string()),
+        time_labels: Some("de".to_string()),
+        ..SnapshotSpec::default()
+    };
+    let svg = render_svg(&daily, 800, 400).unwrap();
+    assert!(
+        [
+            "Jan.", "Feb.", "März", "Apr.", "Mai", "Juni", "Juli", "Aug.", "Sept.", "Okt.", "Nov.",
+            "Dez."
+        ]
+        .iter()
+        .any(|m| svg.contains(m)),
+        "deutsche Monatsnamen"
+    );
+    daily.time_labels = Some("fr".to_string());
+    assert!(render_svg(&daily, 800, 400).unwrap_err().contains("fr"));
+
+    let err = |json: &str| render_svg_json(json, 400, 300).unwrap_err();
+    assert!(err(r#"{"candles": [], "candleWidth": 1.5}"#).contains("Kerzenbreite"));
+    assert!(err(r#"{"candles": [], "reveal": {"until": 3}}"#).contains("until"));
+}
+
+#[test]
+fn a_presentation_draws_soft_candles() {
+    let mut spec = presented(1.0, None);
+    spec.candle_style = Some("hollow".to_string());
+    let svg = render_svg(&spec, 800, 400).unwrap();
+    check_well_formed(&svg);
+    assert!(svg.contains(" rx=\""), "abgerundete Körper");
+    assert!(svg.contains("stroke-linecap=\"round\""), "runde Dochte");
+    assert!(
+        svg.contains("fill-opacity=\"0.16\""),
+        "getönte steigende Kerzen"
+    );
+
+    spec.presentation.as_mut().unwrap().soft_candles = Some(false);
+    let crisp = render_svg(&spec, 800, 400).unwrap();
+    assert!(!crisp.contains(" rx=\""));
+    assert!(!crisp.contains("fill-opacity=\"0.16\""));
 }

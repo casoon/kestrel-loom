@@ -52,6 +52,7 @@ pub use chart_renderer::{
 };
 pub use chart_state::{
     ChartOptions, ChartState, CrosshairState, InteractionState, MagnetMode, Palette, PriceFormat,
+    Reveal, EXTRA_LINE_COLORS,
 };
 pub use config::ChartConfig;
 pub use describe::{data_table, describe_chart, DataTable, Detail, Lang};
@@ -83,7 +84,7 @@ pub use pane_resize::{
 pub use replay::ReplayInfo;
 pub use scale::{PriceScale, ScaleMode};
 pub use scrollbar::{ScrollbarGeometry, ScrollbarHit, Thumb, SCROLLBAR_HEIGHT};
-pub use time_axis::{axis_ticks, AxisTick, TickUnit};
+pub use time_axis::{axis_ticks, AxisTick, TickUnit, TimeLabels};
 pub use types::{Candle, Point, Seconds, SessionConfig, Timeframe};
 pub use viewport::{Dimensions, PriceRange, TimeRange, Viewport, ViewportScaleMode};
 pub use wheel::{zoom_factor as wheel_zoom_factor, WheelGesture, WheelInput, WheelInterpreter};

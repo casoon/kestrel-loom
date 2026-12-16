@@ -346,6 +346,7 @@ pub fn render_chart(state: &mut ChartState, extras: &RenderExtras, renderer: &mu
     if !state.is_dirty() {
         return;
     }
+    renderer.set_font_family(state.options.font_family.as_deref());
 
     // Auto-Skalierung vor allem, was Preise abbildet; bei gesperrter Skala ein No-op.
     // Overlay-Indikatoren (Bänder, Kanäle) zählen mit, sonst ragen sie aus dem Bild.
@@ -408,8 +409,8 @@ pub fn render_chart(state: &mut ChartState, extras: &RenderExtras, renderer: &mu
     }
 
     // Kerzen und Volumen bleiben im Hauptbereich: Pane-Hintergründe und Achsen
-    // überdecken sonst, was darüber hinausragt.
-    renderer.set_clip(0.0, 0.0, state.viewport.plot_width(), main_height);
+    // überdecken sonst, was darüber hinausragt. Ein Aufbau schneidet zusätzlich seitlich.
+    set_reveal_clip(state, renderer, 0.0, main_height);
 
     // Regime-Bänder liegen ganz hinten: hinter Szenen, Volumen und Kerzen.
     super::explain::render_regime_bands(state, renderer, main_height);
@@ -540,7 +541,25 @@ pub fn render_chart(state: &mut ChartState, extras: &RenderExtras, renderer: &mu
                     let close_y = vp.price_to_y(candle.c);
                     let width = bar_width / pixel_ratio; // Convert back to CSS pixels
 
+                    let soft = state.options.soft_candles;
                     match candle_style {
+                        crate::primitives::CandleStyle::Candlestick
+                        | crate::primitives::CandleStyle::Hollow
+                            if soft =>
+                        {
+                            renderer.draw_soft_candle(
+                                x,
+                                open_y,
+                                high_y,
+                                low_y,
+                                close_y,
+                                width,
+                                bullish_color,
+                                bearish_color,
+                                unchanged_color,
+                                candle_style == crate::primitives::CandleStyle::Hollow,
+                            );
+                        }
                         crate::primitives::CandleStyle::Candlestick => {
                             renderer.draw_candle(
                                 x,
@@ -668,7 +687,7 @@ pub fn render_chart(state: &mut ChartState, extras: &RenderExtras, renderer: &mu
     // Bis hierher bleibt die Viewport-Höhe die des Hauptbereichs: Overlays, Szenen,
     // Vergleiche und Werkzeuge bilden Preise über dieselbe Skala ab wie die Kerzen.
     // Mit der vollen Höhe lägen sie bei jedem Indikator-Pane neben den Kerzen.
-    renderer.set_clip(0.0, 0.0, state.viewport.plot_width(), main_height);
+    set_reveal_clip(state, renderer, 0.0, main_height);
     render_overlay_indicators(indicator_panes, state, renderer);
 
     for layer_scene in artifact_scene.iter().chain(scene) {
@@ -887,6 +906,23 @@ fn render_compare_symbols(
     }
 }
 
+/// Beschnitt auf die Zeichenfläche von `top` über `height`, beim Aufbau
+/// ([`crate::core::Reveal`]) zusätzlich auf den aufgedeckten Bereich der Reihe.
+fn set_reveal_clip(state: &ChartState, renderer: &mut dyn Renderer, top: f64, height: f64) {
+    let vp = &state.viewport;
+    let plot_w = vp.plot_width();
+    let (mut left, mut right) = (0.0, plot_w);
+    if let Some(reveal) = state.options.reveal {
+        if let Some(from) = reveal.from {
+            left = vp.bar_to_x(from - 0.5).clamp(0.0, plot_w);
+        }
+        if let Some(to) = reveal.to {
+            right = vp.bar_to_x(to + 0.5).clamp(0.0, plot_w);
+        }
+    }
+    renderer.set_clip(left, top, (right - left).max(0.0), height);
+}
+
 /// Breite eines Kerzenkörpers in CSS-Pixeln — dieselbe für Kerzen und Volumen.
 fn body_width_css(vp: &crate::core::viewport::Viewport) -> f64 {
     use crate::utils::bar_width::{optimal_candlestick_width, symmetric_bar_width};
@@ -1000,12 +1036,21 @@ fn line_color(index: usize, dark: bool) -> Color {
     Color::rgba(r, g, b, if index == 0 { 0.95 } else { 0.85 })
 }
 
-/// Farbe der n-ten Indikatorlinie: die erste folgt einer gesetzten Palette, sonst
-/// gilt die Linienpalette des Themes.
+/// Farbe der n-ten Indikatorlinie: die ersten acht folgen einer gesetzten Palette
+/// (`line`, `line2` … `line8`), sonst gilt die Linienpalette des Themes.
 fn series_color(state: &ChartState, index: usize) -> Color {
-    match (index, state.options.line_color) {
-        (0, Some(color)) => color.with_alpha(0.95),
-        _ => line_color(index, is_dark(state)),
+    let own = match index {
+        0 => state.options.line_color,
+        n => state
+            .options
+            .extra_line_colors
+            .get(n - 1)
+            .copied()
+            .flatten(),
+    };
+    match own {
+        Some(color) => color.with_alpha(if index == 0 { 0.95 } else { 0.85 }),
+        None => line_color(index, is_dark(state)),
     }
 }
 
@@ -1356,6 +1401,10 @@ fn render_indicator_panes(
             }
 
             let slot = color_slot(indicator_panes, pane);
+            if state.options.reveal.is_some() {
+                // Linien dürfen an Ober- und Unterkante etwas überstehen wie ohne Aufbau.
+                set_reveal_clip(state, renderer, top, pane_h);
+            }
             for (index, (line, segments)) in pane.series.lines().zip(&lines).enumerate() {
                 draw_line_shape(
                     renderer,
@@ -1366,6 +1415,9 @@ fn render_indicator_panes(
                     if index == 0 { 1.6 } else { 1.2 },
                     &value_to_y,
                 );
+            }
+            if state.options.reveal.is_some() {
+                renderer.clear_clip();
             }
 
             // Gitter und Beschriftung auf glatten Marken des Panes.
@@ -1618,6 +1670,10 @@ fn last_price_y(state: &ChartState, main_height: f64) -> Option<(f64, Color, f64
 fn render_last_price_line(state: &ChartState, main_height: f64, renderer: &mut dyn Renderer) {
     const DASH_PX: f64 = 4.0;
     const GAP_PX: f64 = 3.0;
+    // Beim Aufbau von links verriete die Marke den letzten Kurs vorab.
+    if state.options.reveal.is_some_and(|r| r.to.is_some()) {
+        return;
+    }
     let Some((y, color, _)) = last_price_y(state, main_height) else {
         return;
     };
@@ -1855,7 +1911,10 @@ fn render_axes(state: &ChartState, indicator_panes: &[IndicatorPane], renderer: 
             continue;
         }
         renderer.draw_text(
-            &tick.label,
+            &state
+                .options
+                .time_labels
+                .label(&tick, vp.timezone_offset_minutes),
             x,
             height - 4.0,
             axis_color,

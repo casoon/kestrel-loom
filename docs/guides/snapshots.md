@@ -42,7 +42,7 @@ JSON, `camelCase`. Only `candles` is required.
 | `candles` | `[{ time, o, h, l, c, v }]`, oldest first, `time` in seconds |
 | `timeframe` | `1m` … `1M`, default `1h` |
 | `theme` | `dark` (default) or `light` |
-| `palette` | `{ bg, grid, text, up, down, line, crosshair, unchanged }` as hex, like `view.palette` |
+| `palette` | `{ bg, grid, text, up, down, line, line2 … line8, crosshair, unchanged }` as hex, like `view.palette`; `line` … `line8` colour the indicator lines in order |
 | `candleStyle` | `candlestick` (default), `ohlc`, `hollow`, `line`, `area`, `heikinashi`, `renko[:size]` |
 | `showVolume`, `showGrid`, `showLastPrice`, `logScale` | switches |
 | `showScrollbar` | the time scrollbar; off in images unless set |
@@ -55,6 +55,10 @@ JSON, `camelCase`. Only `candles` is required.
 | `htf` | as `htf.set`; the timeframe must be higher than `timeframe` |
 | `tools` | drawings, see below |
 | `visible` | `{ from?, to? }` in seconds, or `{ lastBars }`; default fits all candles |
+| `presentation` | `{ scale?, fontFamily?, quiet?, softCandles? }`, see below |
+| `candleWidth` | candle body as a share of the bar spacing, 0.1–0.95; default from the zoom (0.8 with a presentation profile) |
+| `timeLabels` | time axis `iso` (default, `01-06`, `2020-02`) or `de` (`6. Jan.`, `Feb. 2020`) |
+| `reveal` | `{ from?, to? }` in bar indices of the whole series, fractions allowed; see below |
 
 Drawings are tagged by `type`; every one takes an optional `id`:
 
@@ -66,6 +70,50 @@ Drawings are tagged by `type`; every one takes an optional `id`:
 | `text` | `time`, `price`, `text` |
 
 The price range follows the visible candles (and overlay bands), as in the live chart.
+
+### Presentation profile
+
+For images in videos and talks. `scale` (0.5–8, default 1) lays the chart out on a surface
+smaller by that factor and enlarges the whole image through the `viewBox`: type, strokes,
+markers and margins grow together, and the axes carry correspondingly fewer labels. A
+1920 × 1080 image with `scale: 2` has 22 px axis labels instead of 11 px. `fontFamily`
+sets the typeface of every label in CSS notation (the live chart: `view.font`). `quiet`
+(default `true` once a profile is given) drops the last-price tag, volume and crosshair;
+fields set explicitly in the description, such as `showLastPrice`, still win.
+`softCandles` (default `true` once a profile is given) draws candles with rounded bodies,
+round wicks and, in the `hollow` style, rising bodies in a light tint of their colour
+instead of empty; the image is not snapped to whole pixels, so it stays smooth when scaled.
+Only the SVG renderer has soft candles; a renderer without them draws the usual ones.
+
+```js
+const svg = await snapshot.svg({
+  candles, timeframe: '1d', theme: 'light', candleStyle: 'line',
+  palette: { bg: '#fbf8f1', text: '#1d1a16', up: '#2f7466', line: '#028baa' },
+  indicators: [{ name: 'rsi', params: { period: 14 } }],
+  presentation: { scale: 2, fontFamily: 'Newsreader, Georgia, serif' },
+}, { width: 1920, height: 1080 });
+```
+
+The text in an SVG is drawn by whoever displays it: the font must be available there
+(loaded on the page, or embedded by the rasteriser).
+
+For candles that read as candles on screen, show about 60 bars per 1080p frame; with
+many more the bodies shrink to slivers whatever the width share.
+
+### Reveal
+
+`reveal` draws only part of the series, for a chart that builds up in a video. Bar `i`
+covers `i − 0.5` to `i + 0.5`, and the drawing is clipped to `from − 0.5` … `to + 0.5`:
+`{ to: 87.4 }` shows bars up to 87 and the left 40 % of bar 88, so a `to` that grows
+frame by frame wipes candles and lines in from the left; a falling `from` uncovers the
+series from the right. Axes, grid and price scale follow the whole visible range and
+stand still; the last-price tag is hidden while `to` is set. The live chart has the same
+as `view.reveal({ from, to })`, and `view.reveal(null)` shows everything again.
+
+Indicators are computed on the whole series. For causal ones (RSI, moving averages,
+MACD …) that is the same as computing up to the revealed bar; indicators that place
+points afterwards (ZigZag, pivots) show more than was known at that bar — use the replay
+for that.
 
 ## From the live chart
 

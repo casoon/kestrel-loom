@@ -28,6 +28,11 @@ pub const FONT_FAMILY: &str = "Inter, ui-sans-serif, system-ui, -apple-system, s
 pub struct SvgRenderer {
     width: u32,
     height: u32,
+    /// Ausgabegröße in Pixeln; weicht sie von `width` × `height` ab, skaliert der
+    /// `viewBox` das ganze Bild – Schrift, Striche und Abstände gleichmäßig.
+    out_width: u32,
+    out_height: u32,
+    font_family: String,
     defs: String,
     body: String,
     clip_count: u32,
@@ -41,12 +46,24 @@ impl SvgRenderer {
         Self {
             width,
             height,
+            out_width: width,
+            out_height: height,
+            font_family: FONT_FAMILY.to_string(),
             defs: String::new(),
             body: String::new(),
             clip_count: 0,
             clip_open: 0,
             background: Color::rgba(0, 0, 0, 1.0),
         }
+    }
+
+    /// Gibt das Bild in `width` × `height` Pixeln aus; gezeichnet wird weiter in der
+    /// Größe aus [`SvgRenderer::new`]. Ein Präsentationsbild zeichnet so in einer
+    /// kleineren logischen Fläche und wird als Ganzes vergrößert.
+    pub fn with_output_size(mut self, width: u32, height: u32) -> Self {
+        self.out_width = width;
+        self.out_height = height;
+        self
     }
 
     /// Das fertige Dokument. Ein noch offener Beschnitt wird geschlossen.
@@ -58,7 +75,9 @@ impl SvgRenderer {
         let mut out = String::with_capacity(self.body.len() + self.defs.len() + 256);
         let _ = writeln!(
             out,
-            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{w}\" height=\"{h}\" viewBox=\"0 0 {w} {h}\">",
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{ow}\" height=\"{oh}\" viewBox=\"0 0 {w} {h}\">",
+            ow = self.out_width,
+            oh = self.out_height,
             w = self.width,
             h = self.height
         );
@@ -281,6 +300,95 @@ impl Renderer for SvgRenderer {
 
     fn end_frame(&mut self) {}
 
+    fn draw_soft_candle(
+        &mut self,
+        x: f64,
+        open_y: f64,
+        high_y: f64,
+        low_y: f64,
+        close_y: f64,
+        width: f64,
+        bullish_color: Color,
+        bearish_color: Color,
+        unchanged_color: Color,
+        hollow: bool,
+    ) {
+        // Ohne Einrasten auf ganze Pixel: das Bild wird als Ganzes skaliert und soll
+        // weich bleiben, nicht gestuft.
+        let doji = (close_y - open_y).abs() < 0.001;
+        let rising = close_y < open_y;
+        let color = if doji {
+            unchanged_color
+        } else if rising {
+            bullish_color
+        } else {
+            bearish_color
+        };
+        let wick = (width * 0.14).clamp(1.0, 1.6);
+        let mut top = open_y.min(close_y);
+        let mut bottom = open_y.max(close_y);
+        let min_body = wick * 1.2;
+        if bottom - top < min_body {
+            let mid = (top + bottom) / 2.0;
+            top = mid - min_body / 2.0;
+            bottom = mid + min_body / 2.0;
+        }
+        let wick_line = |svg: &mut Self, from: f64, to: f64| {
+            if to - from > 0.05 {
+                svg.push(&format!(
+                    "<line x1=\"{x}\" y1=\"{}\" x2=\"{x}\" y2=\"{}\"{} stroke-linecap=\"round\"/>",
+                    num(from),
+                    num(to),
+                    stroke_attrs(color, wick),
+                    x = num(x),
+                ));
+            }
+        };
+        wick_line(self, high_y, top);
+        wick_line(self, bottom, low_y);
+        if doji || width < 2.0 {
+            self.push(&format!(
+                "<line x1=\"{}\" y1=\"{y}\" x2=\"{}\" y2=\"{y}\"{} stroke-linecap=\"round\"/>",
+                num(x - width / 2.0 + wick / 2.0),
+                num(x + width / 2.0 - wick / 2.0),
+                stroke_attrs(color, wick),
+                y = num((top + bottom) / 2.0),
+            ));
+            return;
+        }
+        let height = bottom - top;
+        let radius = (width * 0.2).min(2.2).min(height / 2.0);
+        if hollow && rising {
+            // Getönt statt leer; die Kontur liegt innen, damit die Kerze so breit bleibt
+            // wie eine gefüllte.
+            let line = (width * 0.13).clamp(1.0, 1.5);
+            self.push(&format!(
+                "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" rx=\"{}\"{}{}/>",
+                num(x - width / 2.0 + line / 2.0),
+                num(top + line / 2.0),
+                num(width - line),
+                num((height - line).max(0.1)),
+                num((radius - line / 2.0).max(0.0)),
+                fill_attrs(color.with_alpha(0.16)),
+                stroke_attrs(color, line),
+            ));
+        } else {
+            self.push(&format!(
+                "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" rx=\"{}\"{}/>",
+                num(x - width / 2.0),
+                num(top),
+                num(width),
+                num(height),
+                num(radius),
+                fill_attrs(color),
+            ));
+        }
+    }
+
+    fn set_font_family(&mut self, family: Option<&str>) {
+        self.font_family = family.unwrap_or(FONT_FAMILY).to_string();
+    }
+
     fn clear(&mut self, color: Color) {
         self.background = color;
         self.push(&format!(
@@ -425,7 +533,7 @@ impl Renderer for SvgRenderer {
             "<text x=\"{}\" y=\"{}\" font-family=\"{}\" font-size=\"{}\" text-anchor=\"{}\"{}>{}</text>",
             num(x),
             num(y + baseline_shift(baseline, size)),
-            FONT_FAMILY,
+            escape(&self.font_family),
             num(f64::from(size)),
             anchor(align),
             fill_attrs(color),
@@ -449,7 +557,7 @@ impl Renderer for SvgRenderer {
             "<text x=\"{}\" y=\"{}\" font-family=\"{}\" font-size=\"{}\" text-anchor=\"{}\"{}{} stroke-linejoin=\"round\" paint-order=\"stroke\">{}</text>",
             num(x),
             num(y + baseline_shift(baseline, size)),
-            FONT_FAMILY,
+            escape(&self.font_family),
             num(f64::from(size)),
             anchor(align),
             fill_attrs(color),

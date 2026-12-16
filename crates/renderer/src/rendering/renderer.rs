@@ -150,6 +150,10 @@ pub trait Renderer {
     /// Clear the canvas with a color
     fn clear(&mut self, color: Color);
 
+    /// Schriftfamilie für alle folgenden Beschriftungen; `None` stellt die
+    /// Standardschrift wieder her. Renderer ohne Text ignorieren den Aufruf.
+    fn set_font_family(&mut self, _family: Option<&str>) {}
+
     /// Draw a line
     fn draw_line(&mut self, x1: f64, y1: f64, x2: f64, y2: f64, color: Color, width: f32);
 
@@ -324,6 +328,50 @@ pub trait Renderer {
         bearish_color: Color,
         unchanged_color: Color,
     );
+
+    /// Weiche Kerze für Präsentationsbilder: abgerundeter Körper, runde Dochte,
+    /// steigende Kerzen bei `hollow` getönt statt leer. `x` ist die Mitte. Renderer ohne
+    /// eigene Umsetzung zeichnen die gewohnte Kerze.
+    #[allow(clippy::too_many_arguments)]
+    fn draw_soft_candle(
+        &mut self,
+        x: f64,
+        open_y: f64,
+        high_y: f64,
+        low_y: f64,
+        close_y: f64,
+        width: f64,
+        bullish_color: Color,
+        bearish_color: Color,
+        unchanged_color: Color,
+        hollow: bool,
+    ) {
+        if hollow {
+            self.draw_hollow_candle(
+                x,
+                open_y,
+                high_y,
+                low_y,
+                close_y,
+                width,
+                bullish_color,
+                bearish_color,
+                unchanged_color,
+            );
+        } else {
+            self.draw_candle(
+                x,
+                open_y,
+                high_y,
+                low_y,
+                close_y,
+                width,
+                bullish_color,
+                bearish_color,
+                unchanged_color,
+            );
+        }
+    }
 
     /// Hollow candle (body outlined when bullish, filled when bearish).
     #[allow(clippy::too_many_arguments)]

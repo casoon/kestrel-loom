@@ -610,8 +610,8 @@ impl WasmChart {
     }
 
     /// Eigene Farben setzen, ohne Neuaufbau. `json` ist ein Objekt mit beliebigen
-    /// der Felder `bg`, `grid`, `text`, `up`, `down`, `line`, `crosshair`,
-    /// `unchanged`; Werte sind Hex-Farben (`#rrggbb` oder `#rrggbbaa`). Nicht
+    /// der Felder `bg`, `grid`, `text`, `up`, `down`, `line`, `line2` … `line8`,
+    /// `crosshair`, `unchanged`; Werte sind Hex-Farben (`#rrggbb` oder `#rrggbbaa`). Nicht
     /// genannte Felder bleiben, wie sie sind; `setTheme` stellt die Standardfarben
     /// des Themes wieder her.
     #[wasm_bindgen(js_name = setPalette)]
@@ -620,6 +620,39 @@ impl WasmChart {
         self.state.options.apply_palette(&palette);
         self.state.mark_dirty();
         Ok(())
+    }
+
+    /// Schriftfamilie aller Beschriftungen in CSS-Schreibweise (etwa
+    /// `"Newsreader, Georgia, serif"`); leer oder `undefined` stellt die Standardschrift
+    /// wieder her. Gilt für Canvas und `snapshotSvg`.
+    #[wasm_bindgen(js_name = setFontFamily)]
+    pub fn set_font_family(&mut self, family: Option<String>) {
+        self.state.options.font_family = family
+            .map(|f| f.trim().to_string())
+            .filter(|f| !f.is_empty());
+        self.state.mark_dirty();
+    }
+
+    /// Beschriftung der Zeitachse: `"iso"` (Standard, `01-06`) oder `"de"` (`6. Jan.`).
+    #[wasm_bindgen(js_name = setTimeLabels)]
+    pub fn set_time_labels(&mut self, name: &str) -> Result<(), JsValue> {
+        self.state.options.time_labels = kestrel_loom::core::TimeLabels::parse(name)
+            .ok_or_else(|| JsValue::from_str("Zeitbeschriftung: iso oder de"))?;
+        self.state.mark_dirty();
+        Ok(())
+    }
+
+    /// Aufbau: nur Bars von `from` bis `to` (Bar-Indizes der ganzen Reihe, auch
+    /// gebrochen) zeichnen; Achsen und Skalen bleiben stehen. `NaN` für eine offene
+    /// Seite, beide `NaN` beenden den Aufbau.
+    #[wasm_bindgen(js_name = setReveal)]
+    pub fn set_reveal(&mut self, from: f64, to: f64) {
+        let side = |v: f64| v.is_finite().then_some(v);
+        self.state.options.reveal = match (side(from), side(to)) {
+            (None, None) => None,
+            (from, to) => Some(kestrel_loom::core::Reveal { from, to }),
+        };
+        self.state.mark_dirty();
     }
 
     /// Volumen unten in der Preis-Pane ein- oder ausschalten. Aus ist der Standard:
