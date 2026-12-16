@@ -56,6 +56,9 @@ JSON, `camelCase`. Only `candles` is required.
 | `tools` | drawings, see below |
 | `visible` | `{ from?, to? }` in seconds, or `{ lastBars }`; default fits all candles |
 | `presentation` | `{ scale?, fontFamily?, quiet? }`, see below |
+| `candleWidth` | candle body as a share of the bar spacing, 0.1–0.95; default from the zoom (0.8 with a presentation profile) |
+| `timeLabels` | time axis `iso` (default, `01-06`, `2020-02`) or `de` (`6. Jan.`, `Feb. 2020`) |
+| `reveal` | `{ from?, to? }` in bar indices of the whole series, fractions allowed; see below |
 
 Drawings are tagged by `type`; every one takes an optional `id`:
 
@@ -89,6 +92,24 @@ const svg = await snapshot.svg({
 
 The text in an SVG is drawn by whoever displays it: the font must be available there
 (loaded on the page, or embedded by the rasteriser).
+
+For candles that read as candles on screen, show about 60 bars per 1080p frame; with
+many more the bodies shrink to slivers whatever the width share.
+
+### Reveal
+
+`reveal` draws only part of the series, for a chart that builds up in a video. Bar `i`
+covers `i − 0.5` to `i + 0.5`, and the drawing is clipped to `from − 0.5` … `to + 0.5`:
+`{ to: 87.4 }` shows bars up to 87 and the left 40 % of bar 88, so a `to` that grows
+frame by frame wipes candles and lines in from the left; a falling `from` uncovers the
+series from the right. Axes, grid and price scale follow the whole visible range and
+stand still; the last-price tag is hidden while `to` is set. The live chart has the same
+as `view.reveal({ from, to })`, and `view.reveal(null)` shows everything again.
+
+Indicators are computed on the whole series. For causal ones (RSI, moving averages,
+MACD …) that is the same as computing up to the revealed bar; indicators that place
+points afterwards (ZigZag, pivots) show more than was known at that bar — use the replay
+for that.
 
 ## From the live chart
 

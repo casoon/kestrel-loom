@@ -11,7 +11,7 @@
 
 use kestrel_loom::core::{
     render_chart, Candle, CandleGenerator, GeneratorConfig, Marker, MarkerPosition, MarkerShape,
-    PriceLine, PriceLineStyle, Timeframe,
+    PriceLine, PriceLineStyle, Reveal, Timeframe,
 };
 use kestrel_loom::primitives::Color;
 use kestrel_loom::snapshot::{
@@ -492,6 +492,7 @@ fn the_presentation_scale_enlarges_the_whole_image_uniformly() {
     // Derselbe Inhalt wie ohne Profil in halber Größe: alles wächst gemeinsam.
     let mut plain = presented(1.0, Some(false));
     plain.presentation = None;
+    plain.candle_width = Some(0.8);
     let small = render_svg(&plain, 800, 400).unwrap();
     assert_eq!(body(&big), body(&small));
     check_well_formed(&big);
@@ -565,4 +566,123 @@ fn palette_line_slots_colour_the_lines_in_order() {
     let err = |json: &str| render_svg_json(json, 400, 300).unwrap_err();
     assert!(err(r##"{"candles": [], "palette": {"line9": "#000000"}}"##).contains("line9"));
     assert!(err(r##"{"candles": [], "palette": {"line1": "#000000"}}"##).contains("line1"));
+}
+
+// --- Aufbau, Kerzenbreite, Zeitachse ---------------------------------------------------
+
+/// Breite des ersten Beschnitts im Dokument (der Beschnitt der Kerzen).
+fn first_clip(svg: &str) -> (f64, f64) {
+    let rect = svg
+        .split("<clipPath id=\"clip0\"><rect ")
+        .nth(1)
+        .expect("Beschnitt");
+    let attr = |name: &str| -> f64 {
+        rect.split(&format!("{name}=\""))
+            .nth(1)
+            .and_then(|r| r.split('"').next())
+            .and_then(|v| v.parse().ok())
+            .expect(name)
+    };
+    (attr("x"), attr("width"))
+}
+
+#[test]
+fn a_reveal_clips_the_drawing_but_keeps_the_axes_still() {
+    let full = presented(1.0, None);
+    let mut left = presented(1.0, None);
+    left.reveal = Some(Reveal {
+        from: None,
+        to: Some(59.0),
+    });
+    let mut right = presented(1.0, None);
+    right.reveal = Some(Reveal {
+        from: Some(60.0),
+        to: None,
+    });
+
+    let svg_full = render_svg(&full, 800, 400).unwrap();
+    let svg_left = render_svg(&left, 800, 400).unwrap();
+    let svg_right = render_svg(&right, 800, 400).unwrap();
+    for svg in [&svg_left, &svg_right] {
+        check_well_formed(svg);
+    }
+
+    let (x_full, w_full) = first_clip(&svg_full);
+    let (x_left, w_left) = first_clip(&svg_left);
+    let (x_right, w_right) = first_clip(&svg_right);
+    assert_eq!(x_full, 0.0);
+    assert_eq!(x_left, 0.0);
+    assert!(
+        w_left < w_full && w_left > w_full * 0.3,
+        "{w_left} von {w_full}"
+    );
+    // Bis Bar 59 und ab Bar 60 treffen sich an derselben Kante (59,5).
+    assert!((x_right - w_left).abs() < 0.02, "{x_right} gegen {w_left}");
+    assert!((x_right + w_right - w_full).abs() < 0.02);
+
+    // Die Achsen stehen still: dieselben Beschriftungen in allen drei Bildern.
+    let labels = |svg: &str| -> Vec<String> {
+        svg.lines()
+            .filter(|l| l.starts_with("<text"))
+            .map(str::to_string)
+            .collect()
+    };
+    assert_eq!(labels(&svg_full), labels(&svg_left));
+    assert_eq!(labels(&svg_full), labels(&svg_right));
+}
+
+#[test]
+fn a_growing_reveal_grows_the_drawing_monotonically() {
+    let mut last = -1.0;
+    for step in 0..=20 {
+        let mut spec = presented(1.0, None);
+        spec.reveal = Some(Reveal {
+            from: None,
+            to: Some(20.0 + step as f64 * 0.37),
+        });
+        let (_, width) = first_clip(&render_svg(&spec, 800, 400).unwrap());
+        assert!(width > last, "Schritt {step}: {width} nach {last}");
+        last = width;
+    }
+}
+
+#[test]
+fn candle_width_and_german_time_labels() {
+    let mut spec = presented(1.0, None);
+    spec.candle_width = Some(0.9);
+    let wide = SnapshotScene::build(&spec, 800, 400).unwrap();
+    assert_eq!(wide.state.viewport.bar_width_ratio, 0.9);
+    let default = SnapshotScene::build(&presented(1.0, None), 800, 400).unwrap();
+    assert_eq!(
+        default.state.viewport.bar_width_ratio, 0.8,
+        "Profil-Standard"
+    );
+
+    let mut daily = SnapshotSpec {
+        candles: CandleGenerator::new(
+            GeneratorConfig::crypto()
+                .with_seed(7)
+                .with_timeframe(Timeframe::D1),
+        )
+        .generate(90),
+        timeframe: Some("1d".to_string()),
+        time_labels: Some("de".to_string()),
+        ..SnapshotSpec::default()
+    };
+    let svg = render_svg(&daily, 800, 400).unwrap();
+    assert!(
+        [
+            "Jan.", "Feb.", "März", "Apr.", "Mai", "Juni", "Juli", "Aug.", "Sept.", "Okt.", "Nov.",
+            "Dez."
+        ]
+        .iter()
+        .any(|m| svg.contains(m)),
+        "deutsche Monatsnamen"
+    );
+    daily.time_labels = Some("fr".to_string());
+    assert!(render_svg(&daily, 800, 400).unwrap_err().contains("fr"));
+
+    let err = |json: &str| render_svg_json(json, 400, 300).unwrap_err();
+    assert!(err(r#"{"candles": [], "candleWidth": 1.5}"#).contains("Kerzenbreite"));
+    assert!(err(r#"{"candles": [], "reveal": {"until": 3}}"#).contains("until"));
 }

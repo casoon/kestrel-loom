@@ -134,8 +134,9 @@ export const snapshot = {
    * @param {object} spec  `{ candles, timeframe?, theme?, palette?, candleStyle?,
    *   showVolume?, showGrid?, showLastPrice?, showScrollbar?, logScale?,
    *   timezoneOffsetMinutes?, indicators?, markers?, priceLines?, regime?, scoreStrip?,
-   *   htf?, tools?, visible?, presentation? }` — `presentation: { scale?, fontFamily?,
-   *   quiet? }` vergrößert das ganze Bild gleichmäßig und beruhigt es für Videos
+   *   htf?, tools?, visible?, presentation?, candleWidth?, timeLabels?, reveal? }` —
+   *   `presentation: { scale?, fontFamily?, quiet? }` vergrößert das ganze Bild gleichmäßig
+   *   und beruhigt es für Videos; `reveal: { from?, to? }` zeichnet nur einen Teil der Reihe
    *   — Felder und Formate siehe `docs/guides/snapshots.md`
    * @param {object} [opts]
    * @param {number} [opts.width=800]
@@ -721,6 +722,14 @@ export async function createChart(canvas, options = {}) {
       palette: (colors) => chart.setPalette(JSON.stringify(colors)),
       /** Schriftfamilie aller Beschriftungen (CSS); ohne Angabe wieder die Standardschrift. */
       font: (family) => chart.setFontFamily(family ?? undefined),
+      /** Zeitachse `'iso'` (Standard) oder `'de'`. */
+      timeLabels: (name) => chart.setTimeLabels(name),
+      /**
+       * Aufbau: nur Bars `from` … `to` (Bar-Indizes, auch gebrochen) zeichnen, Achsen
+       * stehen still. `reveal({ to: n })` baut von links auf, `reveal({ from: n })` von
+       * rechts; `reveal(null)` zeigt wieder alles.
+       */
+      reveal: (range) => chart.setReveal(range?.from ?? NaN, range?.to ?? NaN),
       info: () => parse(chart.getViewportInfo(), null),
       /** Zeitrahmen lesen oder wechseln (`'1m'`, `'5m'`, `'1h'`, …); danach `data.set` mit seinen Kerzen. */
       timeframe: (tf) => (tf === undefined ? chart.getTimeframe() : chart.setTimeframe(tf)),

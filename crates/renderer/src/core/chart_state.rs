@@ -81,6 +81,33 @@ pub struct ChartOptions {
     /// Schriftfamilie aller Beschriftungen in CSS-Schreibweise; `None` nimmt die
     /// Standardschrift des Renderers.
     pub font_family: Option<String>,
+    /// Schreibweise der Zeitachse.
+    pub time_labels: super::time_axis::TimeLabels,
+    /// Aufbau: nur dieser Bereich der Reihe wird gezeichnet (siehe [`Reveal`]).
+    pub reveal: Option<Reveal>,
+}
+
+/// Aufbau eines Charts von links, von rechts oder aus der Mitte.
+///
+/// `from` und `to` sind Bar-Indizes der ganzen Reihe, auch gebrochen: Bar `i` belegt
+/// die Breite von `i − 0,5` bis `i + 0,5`, und gezeichnet wird von `from − 0,5` bis
+/// `to + 0,5`. `to: 87.4` zeigt die Bars bis 87 ganz und von Bar 88 die linken 40 %;
+/// ein stetig wachsendes `to` lässt Kerzen und Linien gleichmäßig nach rechts wachsen,
+/// ein stetig fallendes `from` deckt die Reihe von rechts nach links auf.
+///
+/// Der Aufbau betrifft nur, was gezeichnet wird. Achsen, Gitter und Preisskala folgen
+/// dem ganzen sichtbaren Ausschnitt und stehen still; Indikatoren sind auf der ganzen
+/// Reihe gerechnet. Bei kausalen Indikatoren (RSI, gleitende Durchschnitte, MACD …) ist
+/// das dasselbe wie eine Rechnung bis zur aufgedeckten Bar; Indikatoren, die Punkte
+/// nachträglich setzen (ZigZag, Pivots), zeigen beim Aufbau von links mehr, als zu
+/// jener Bar bekannt war — dafür gibt es das Replay.
+#[derive(Debug, Clone, Copy, Default, PartialEq, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Reveal {
+    #[serde(default)]
+    pub from: Option<f64>,
+    #[serde(default)]
+    pub to: Option<f64>,
 }
 
 impl Default for ChartOptions {
@@ -106,6 +133,8 @@ impl Default for ChartOptions {
             show_scrollbar: true,
             show_last_price: true,
             font_family: None,
+            time_labels: super::time_axis::TimeLabels::Iso,
+            reveal: None,
         }
     }
 }

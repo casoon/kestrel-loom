@@ -28,7 +28,8 @@ use serde::Deserialize;
 use crate::core::{
     assign_color_slot, next_pane_id, normalize_pane_heights, render_chart, update_indicator_panes,
     Candle, ChartState, HtfOverlay, IndicatorPane, Marker, Palette, PriceLine, RegimeBand,
-    RenderExtras, ScoreStrip, Seconds, TimeRange, Timeframe, DEFAULT_PANE_FRACTION,
+    RenderExtras, Reveal, ScoreStrip, Seconds, TimeLabels, TimeRange, Timeframe,
+    DEFAULT_PANE_FRACTION,
 };
 use crate::primitives::CandleStyle;
 use crate::rendering::SvgRenderer;
@@ -99,6 +100,18 @@ pub struct SnapshotSpec {
     /// Präsentationsprofil für Bilder in Videos und Vorträgen.
     #[serde(default)]
     pub presentation: Option<PresentationSpec>,
+    /// Breite des Kerzenkörpers als Anteil des Bar-Abstands (0,1–0,95); ohne Angabe
+    /// rechnet der Chart sie aus dem Zoom (im Präsentationsprofil 0,8).
+    #[serde(default)]
+    pub candle_width: Option<f64>,
+    /// Beschriftung der Zeitachse: `iso` (Standard, `01-06`) oder `de` (`6. Jan.`).
+    #[serde(default)]
+    pub time_labels: Option<String>,
+    /// Aufbau: `{ from?, to? }` in Bar-Indizes der ganzen Reihe, auch gebrochen. Nur
+    /// dieser Bereich wird gezeichnet; Achsen und Skalen bleiben stehen. Siehe
+    /// [`Reveal`].
+    #[serde(default)]
+    pub reveal: Option<Reveal>,
 }
 
 /// Präsentationsprofil: dasselbe Bild, groß lesbar und ruhig.
@@ -122,6 +135,10 @@ pub struct PresentationSpec {
     #[serde(default)]
     pub quiet: Option<bool>,
 }
+
+/// Kerzenkörper im Präsentationsprofil: deutlich breiter als im dicht gezoomten
+/// Arbeitschart, mit sichtbarem Abstand zur Nachbarkerze.
+const PRESENTATION_CANDLE_WIDTH: f64 = 0.8;
 
 /// Kleinste und größte Vergrößerung des Präsentationsprofils.
 const SCALE_RANGE: std::ops::RangeInclusive<f64> = 0.5..=8.0;
@@ -287,6 +304,29 @@ impl SnapshotScene {
         }
         if let Some(v) = spec.timezone_offset_minutes {
             state.viewport.timezone_offset_minutes = v;
+        }
+        let candle_width = spec
+            .candle_width
+            .or(presentation.map(|_| PRESENTATION_CANDLE_WIDTH));
+        if let Some(ratio) = candle_width {
+            if !(0.1..=0.95).contains(&ratio) {
+                return Err(format!("Ungültige Kerzenbreite: {ratio} (0,1 bis 0,95)"));
+            }
+            state.viewport.bar_width_ratio = ratio;
+        }
+        if let Some(name) = &spec.time_labels {
+            state.options.time_labels = TimeLabels::parse(name)
+                .ok_or_else(|| format!("Ungültige Zeitbeschriftung: {name} (iso oder de)"))?;
+        }
+        if let Some(reveal) = spec.reveal {
+            if [reveal.from, reveal.to]
+                .into_iter()
+                .flatten()
+                .any(|v| !v.is_finite())
+            {
+                return Err("Aufbau: from und to müssen endliche Zahlen sein".to_string());
+            }
+            state.options.reveal = Some(reveal);
         }
 
         state.set_candles(spec.candles.clone());

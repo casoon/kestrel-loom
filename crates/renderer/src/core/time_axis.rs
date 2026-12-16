@@ -53,6 +53,8 @@ pub struct AxisTick {
     pub label: String,
     /// Tages- oder gröberer Wechsel — verdient die ausführliche Beschriftung.
     pub major: bool,
+    /// Stufe, auf der die Beschriftung steht.
+    pub unit: TickUnit,
 }
 
 /// Ticks für den sichtbaren Ausschnitt.
@@ -95,6 +97,7 @@ pub fn axis_ticks(
                         time,
                         label: format_label(time.get() + offset, unit, major),
                         major,
+                        unit,
                     }
                 })
                 .collect();
@@ -115,6 +118,7 @@ pub fn axis_ticks(
                 time,
                 label: format_label(time.get() + offset, TickUnit::Year, true),
                 major: true,
+                unit: TickUnit::Year,
             }
         })
         .collect()
@@ -228,6 +232,56 @@ fn format_label(local: i64, unit: TickUnit, major: bool) -> String {
         TickUnit::Span(_) => format!("{:02}:{:02}", dt.hour(), dt.minute()),
         TickUnit::Day | TickUnit::Week => dt.format("%m-%d").to_string(),
         TickUnit::Month => dt.format("%Y-%m").to_string(),
+        TickUnit::Year => dt.year().to_string(),
+    }
+}
+
+/// Deutsche Monatskürzel nach Duden; Monate bis vier Buchstaben bleiben ausgeschrieben.
+const GERMAN_MONTHS: [&str; 12] = [
+    "Jan.", "Feb.", "März", "Apr.", "Mai", "Juni", "Juli", "Aug.", "Sept.", "Okt.", "Nov.", "Dez.",
+];
+
+/// Wie die Achse eine Zeitmarke beschriftet.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum TimeLabels {
+    /// `01-06`, `2020-02`, `14:30` — kurz und sprachneutral (Standard).
+    #[default]
+    Iso,
+    /// `6. Jan.`, `Feb. 2020`, `14:30` — für deutschsprachige Bilder.
+    German,
+}
+
+impl TimeLabels {
+    pub fn parse(name: &str) -> Option<Self> {
+        match name {
+            "iso" => Some(Self::Iso),
+            "de" => Some(Self::German),
+            _ => None,
+        }
+    }
+
+    /// Beschriftung einer Marke in dieser Schreibweise.
+    pub fn label(self, tick: &AxisTick, timezone_offset_minutes: i32) -> String {
+        match self {
+            Self::Iso => tick.label.clone(),
+            Self::German => german_label(
+                tick.time.get() + timezone_offset_minutes as i64 * 60,
+                tick.unit,
+                tick.major,
+            ),
+        }
+    }
+}
+
+fn german_label(local: i64, unit: TickUnit, major: bool) -> String {
+    let Some(dt) = DateTime::from_timestamp(local, 0) else {
+        return local.to_string();
+    };
+    let month = GERMAN_MONTHS[dt.month0() as usize];
+    match unit {
+        TickUnit::Span(_) if !major => format!("{:02}:{:02}", dt.hour(), dt.minute()),
+        TickUnit::Span(_) | TickUnit::Day | TickUnit::Week => format!("{}. {month}", dt.day()),
+        TickUnit::Month => format!("{month} {}", dt.year()),
         TickUnit::Year => dt.year().to_string(),
     }
 }

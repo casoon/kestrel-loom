@@ -633,6 +633,28 @@ impl WasmChart {
         self.state.mark_dirty();
     }
 
+    /// Beschriftung der Zeitachse: `"iso"` (Standard, `01-06`) oder `"de"` (`6. Jan.`).
+    #[wasm_bindgen(js_name = setTimeLabels)]
+    pub fn set_time_labels(&mut self, name: &str) -> Result<(), JsValue> {
+        self.state.options.time_labels = kestrel_loom::core::TimeLabels::parse(name)
+            .ok_or_else(|| JsValue::from_str("Zeitbeschriftung: iso oder de"))?;
+        self.state.mark_dirty();
+        Ok(())
+    }
+
+    /// Aufbau: nur Bars von `from` bis `to` (Bar-Indizes der ganzen Reihe, auch
+    /// gebrochen) zeichnen; Achsen und Skalen bleiben stehen. `NaN` für eine offene
+    /// Seite, beide `NaN` beenden den Aufbau.
+    #[wasm_bindgen(js_name = setReveal)]
+    pub fn set_reveal(&mut self, from: f64, to: f64) {
+        let side = |v: f64| v.is_finite().then_some(v);
+        self.state.options.reveal = match (side(from), side(to)) {
+            (None, None) => None,
+            (from, to) => Some(kestrel_loom::core::Reveal { from, to }),
+        };
+        self.state.mark_dirty();
+    }
+
     /// Volumen unten in der Preis-Pane ein- oder ausschalten. Aus ist der Standard:
     /// der Aufrufer weiß, ob die Quelle echtes Börsenvolumen liefert; der Chart nicht.
     #[wasm_bindgen(js_name = setShowVolume)]

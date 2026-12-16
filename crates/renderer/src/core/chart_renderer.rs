@@ -409,8 +409,8 @@ pub fn render_chart(state: &mut ChartState, extras: &RenderExtras, renderer: &mu
     }
 
     // Kerzen und Volumen bleiben im Hauptbereich: Pane-Hintergründe und Achsen
-    // überdecken sonst, was darüber hinausragt.
-    renderer.set_clip(0.0, 0.0, state.viewport.plot_width(), main_height);
+    // überdecken sonst, was darüber hinausragt. Ein Aufbau schneidet zusätzlich seitlich.
+    set_reveal_clip(state, renderer, 0.0, main_height);
 
     // Regime-Bänder liegen ganz hinten: hinter Szenen, Volumen und Kerzen.
     super::explain::render_regime_bands(state, renderer, main_height);
@@ -669,7 +669,7 @@ pub fn render_chart(state: &mut ChartState, extras: &RenderExtras, renderer: &mu
     // Bis hierher bleibt die Viewport-Höhe die des Hauptbereichs: Overlays, Szenen,
     // Vergleiche und Werkzeuge bilden Preise über dieselbe Skala ab wie die Kerzen.
     // Mit der vollen Höhe lägen sie bei jedem Indikator-Pane neben den Kerzen.
-    renderer.set_clip(0.0, 0.0, state.viewport.plot_width(), main_height);
+    set_reveal_clip(state, renderer, 0.0, main_height);
     render_overlay_indicators(indicator_panes, state, renderer);
 
     for layer_scene in artifact_scene.iter().chain(scene) {
@@ -886,6 +886,23 @@ fn render_compare_symbols(
             );
         }
     }
+}
+
+/// Beschnitt auf die Zeichenfläche von `top` über `height`, beim Aufbau
+/// ([`crate::core::Reveal`]) zusätzlich auf den aufgedeckten Bereich der Reihe.
+fn set_reveal_clip(state: &ChartState, renderer: &mut dyn Renderer, top: f64, height: f64) {
+    let vp = &state.viewport;
+    let plot_w = vp.plot_width();
+    let (mut left, mut right) = (0.0, plot_w);
+    if let Some(reveal) = state.options.reveal {
+        if let Some(from) = reveal.from {
+            left = vp.bar_to_x(from - 0.5).clamp(0.0, plot_w);
+        }
+        if let Some(to) = reveal.to {
+            right = vp.bar_to_x(to + 0.5).clamp(0.0, plot_w);
+        }
+    }
+    renderer.set_clip(left, top, (right - left).max(0.0), height);
 }
 
 /// Breite eines Kerzenkörpers in CSS-Pixeln — dieselbe für Kerzen und Volumen.
@@ -1366,6 +1383,10 @@ fn render_indicator_panes(
             }
 
             let slot = color_slot(indicator_panes, pane);
+            if state.options.reveal.is_some() {
+                // Linien dürfen an Ober- und Unterkante etwas überstehen wie ohne Aufbau.
+                set_reveal_clip(state, renderer, top, pane_h);
+            }
             for (index, (line, segments)) in pane.series.lines().zip(&lines).enumerate() {
                 draw_line_shape(
                     renderer,
@@ -1376,6 +1397,9 @@ fn render_indicator_panes(
                     if index == 0 { 1.6 } else { 1.2 },
                     &value_to_y,
                 );
+            }
+            if state.options.reveal.is_some() {
+                renderer.clear_clip();
             }
 
             // Gitter und Beschriftung auf glatten Marken des Panes.
@@ -1628,6 +1652,10 @@ fn last_price_y(state: &ChartState, main_height: f64) -> Option<(f64, Color, f64
 fn render_last_price_line(state: &ChartState, main_height: f64, renderer: &mut dyn Renderer) {
     const DASH_PX: f64 = 4.0;
     const GAP_PX: f64 = 3.0;
+    // Beim Aufbau von links verriete die Marke den letzten Kurs vorab.
+    if state.options.reveal.is_some_and(|r| r.to.is_some()) {
+        return;
+    }
     let Some((y, color, _)) = last_price_y(state, main_height) else {
         return;
     };
@@ -1865,7 +1893,10 @@ fn render_axes(state: &ChartState, indicator_panes: &[IndicatorPane], renderer: 
             continue;
         }
         renderer.draw_text(
-            &tick.label,
+            &state
+                .options
+                .time_labels
+                .label(&tick, vp.timezone_offset_minutes),
             x,
             height - 4.0,
             axis_color,
