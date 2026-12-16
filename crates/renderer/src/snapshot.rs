@@ -27,9 +27,9 @@ use serde::Deserialize;
 
 use crate::core::{
     assign_color_slot, next_pane_id, normalize_pane_heights, render_chart, update_indicator_panes,
-    Candle, ChartState, HtfOverlay, IndicatorPane, Marker, Palette, PriceLine, RegimeBand,
-    RenderExtras, Reveal, ScoreStrip, Seconds, TimeLabels, TimeRange, Timeframe,
-    DEFAULT_PANE_FRACTION,
+    Callout, Candle, ChartState, Focus, HtfOverlay, IndicatorPane, Marker, Palette,
+    PresentationLayer, PriceLine, RegimeBand, RenderExtras, Reveal, ScoreStrip, Seconds,
+    TimeLabels, TimeRange, Timeframe, ValueZone, DEFAULT_PANE_FRACTION,
 };
 use crate::primitives::CandleStyle;
 use crate::rendering::SvgRenderer;
@@ -107,6 +107,22 @@ pub struct SnapshotSpec {
     /// Beschriftung der Zeitachse: `iso` (Standard, `01-06`) oder `de` (`6. Jan.`).
     #[serde(default)]
     pub time_labels: Option<String>,
+    /// Wertzonen: `[{ pane?, from?, to?, color?, label? }]`; `pane` ist `price`
+    /// (Standard), eine Pane-Kennung oder ein Indikatorname.
+    #[serde(default)]
+    pub zones: Vec<ValueZone>,
+    /// Zeitfenster im Fokus, `{ from, to, dim? }` in Sekunden; der Rest wird gedämpft.
+    #[serde(default)]
+    pub focus: Option<Focus>,
+    /// Wertmarken: `[{ time, value, text, pane?, anchor?, size?, color? }]`.
+    #[serde(default)]
+    pub callouts: Vec<Callout>,
+    /// Quellenzeile unten links im Preischart.
+    #[serde(default)]
+    pub source: Option<String>,
+    /// Zahlen an Achsen und Marken: `plain` (Standard, `4350.5`) oder `de` (`4350,5`).
+    #[serde(default)]
+    pub number_format: Option<String>,
     /// Aufbau: `{ from?, to? }` in Bar-Indizes der ganzen Reihe, auch gebrochen. Nur
     /// dieser Bereich wird gezeichnet; Achsen und Skalen bleiben stehen. Siehe
     /// [`Reveal`].
@@ -322,6 +338,18 @@ impl SnapshotScene {
         if let Some(name) = &spec.time_labels {
             state.options.time_labels = TimeLabels::parse(name)
                 .ok_or_else(|| format!("Ungültige Zeitbeschriftung: {name} (iso oder de)"))?;
+        }
+        state.presentation = PresentationLayer {
+            zones: spec.zones.clone(),
+            focus: spec.focus,
+            callouts: spec.callouts.clone(),
+            source: spec.source.clone(),
+        };
+        state.presentation.validate()?;
+        match spec.number_format.as_deref() {
+            None | Some("plain") => {}
+            Some("de") => state.options.decimal_comma = true,
+            Some(other) => return Err(format!("Ungültiges Zahlenformat: {other} (plain oder de)")),
         }
         if let Some(reveal) = spec.reveal {
             if [reveal.from, reveal.to]

@@ -655,6 +655,26 @@ impl WasmChart {
         self.state.mark_dirty();
     }
 
+    /// Erklärbild: Wertzonen, Fokus, Wertmarken und Quellenzeile als JSON
+    /// `{ zones?, focus?, callouts?, source? }` (Formate wie in der Snapshot-Beschreibung);
+    /// `"{}"` entfernt alles.
+    #[wasm_bindgen(js_name = setPresentationLayer)]
+    pub fn set_presentation_layer(&mut self, json: &str) -> Result<(), JsValue> {
+        let layer: kestrel_loom::core::PresentationLayer = serde_json::from_str(json)
+            .map_err(|e| JsValue::from_str(&format!("Erklärbild: {e}")))?;
+        layer.validate().map_err(|e| JsValue::from_str(&e))?;
+        self.state.presentation = layer;
+        self.state.mark_dirty();
+        Ok(())
+    }
+
+    /// Dezimalkomma statt Punkt an Achsen und Marken.
+    #[wasm_bindgen(js_name = setDecimalComma)]
+    pub fn set_decimal_comma(&mut self, on: bool) {
+        self.state.options.decimal_comma = on;
+        self.state.mark_dirty();
+    }
+
     /// Volumen unten in der Preis-Pane ein- oder ausschalten. Aus ist der Standard:
     /// der Aufrufer weiß, ob die Quelle echtes Börsenvolumen liefert; der Chart nicht.
     #[wasm_bindgen(js_name = setShowVolume)]

@@ -59,6 +59,11 @@ JSON, `camelCase`. Only `candles` is required.
 | `candleWidth` | candle body as a share of the bar spacing, 0.1–0.95; default from the zoom (0.8 with a presentation profile) |
 | `timeLabels` | time axis `iso` (default, `01-06`, `2020-02`) or `de` (`6. Jan.`, `Feb. 2020`) |
 | `reveal` | `{ from?, to? }` in bar indices of the whole series, fractions allowed; see below |
+| `zones` | `[{ pane?, from?, to?, color?, label? }]` value bands; see below |
+| `focus` | `{ from, to, dim? }` in seconds: the window stays, the rest is dimmed |
+| `callouts` | `[{ time, value, text, pane?, anchor?, size?, color? }]` large labels at values |
+| `source` | a source line at the bottom left of the price chart |
+| `numberFormat` | `plain` (default, `4350.5`) or `de` (`4350,5`) on axes and tags |
 
 Drawings are tagged by `type`; every one takes an optional `id`:
 
@@ -99,6 +104,25 @@ The text in an SVG is drawn by whoever displays it: the font must be available t
 
 For candles that read as candles on screen, show about 60 bars per 1080p frame; with
 many more the bodies shrink to slivers whatever the width share.
+
+### Explaining a chart
+
+For explainer images the description can lay four things over the chart; the live chart
+takes the same object as `view.explain({ zones, focus, callouts, source })`.
+
+- **`zones`** fill a band between two values, `from` (bottom) and `to` (top); a missing
+  side runs to the edge. `pane` is `price` (default), a pane id (`pane-rsi`) or an
+  indicator name (`rsi`); a zone for a pane that is not there draws nothing. A colour
+  without alpha gets 12 % opacity; `label` stands at the top left of the band.
+  `{ pane: 'rsi', from: 70, label: 'über 70' }` marks the overbought range.
+- **`focus`** keeps the bars from `from` to `to` (seconds) and veils the rest of price
+  chart and panes in the background colour (`dim`, default 0.7), under the axes.
+- **`callouts`** put a dot on a value, a short leader and a large label (`size`,
+  default 15 px before scaling) `above`, `below`, `left` or `right`; a label that would
+  leave the image flips to the opposite side. `text` is drawn as given — format numbers
+  before, `"RSI 76,3"`.
+- **`source`** is a small line at the bottom left of the price chart, for where the data
+  comes from.
 
 ### Reveal
 

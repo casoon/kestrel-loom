@@ -708,3 +708,151 @@ fn a_presentation_draws_soft_candles() {
     assert!(!crisp.contains(" rx=\""));
     assert!(!crisp.contains("fill-opacity=\"0.16\""));
 }
+
+// --- Erklärbild: Zonen, Fokus, Wertmarken, Quelle, Zahlformat ------------------------
+
+fn explained(json_extra: &str) -> String {
+    let candles = serde_json::to_string(&candles(120)).unwrap();
+    format!(
+        r#"{{"candles": {candles}, "timeframe": "5m", "theme": "light",
+            "indicators": [{{"name": "rsi"}}] {json_extra} }}"#
+    )
+}
+
+#[test]
+fn a_pane_zone_is_filled_and_labelled() {
+    let svg = render_svg_json(
+        &explained(
+            r##", "zones": [{"pane": "rsi", "from": 70, "color": "#8f5a09", "label": "über 70"}]"##,
+        ),
+        800,
+        400,
+    )
+    .unwrap();
+    check_well_formed(&svg);
+    assert!(
+        svg.contains(r##"fill="#8f5a09" fill-opacity="0.12""##),
+        "Zonenfläche"
+    );
+    assert!(svg.contains(">über 70</text>"), "Zonenbeschriftung");
+    // Eine Zone eines fehlenden Panes zeichnet nichts und ist kein Fehler.
+    let none = render_svg_json(
+        &explained(r##", "zones": [{"pane": "macd", "from": 0, "color": "#8f5a09"}]"##),
+        800,
+        400,
+    )
+    .unwrap();
+    assert!(!none.contains("#8f5a09"));
+}
+
+#[test]
+fn focus_dims_both_sides_and_callouts_stay_inside() {
+    let c = candles(120);
+    let (from, to) = (c[50].time.get(), c[70].time.get());
+    let svg = render_svg_json(
+        &explained(&format!(
+            r##", "focus": {{"from": {from}, "to": {to}, "dim": 0.6}},
+                "callouts": [{{"time": {t}, "value": {v}, "text": "Hoch", "anchor": "above"}}],
+                "source": "Quelle: Probe""##,
+            t = c[60].time.get(),
+            v = c.iter().map(|k| k.h).fold(f64::MIN, f64::max),
+        )),
+        800,
+        400,
+    )
+    .unwrap();
+    check_well_formed(&svg);
+    assert_eq!(
+        svg.matches(r##"fill="#ffffff" fill-opacity="0.6""##)
+            .count(),
+        2,
+        "links und rechts gedämpft"
+    );
+    assert!(svg.contains(">Quelle: Probe</text>"));
+    // Der höchste Wert liegt am oberen Rand: die Marke klappt nach unten, statt aus dem
+    // Bild zu ragen.
+    let attr = |line: &str, name: &str| -> f64 {
+        line.split(&format!(" {name}=\""))
+            .nth(1)
+            .and_then(|r| r.split('"').next())
+            .and_then(|v| v.parse().ok())
+            .expect(name)
+    };
+    let text = svg
+        .lines()
+        .find(|l| l.contains(">Hoch</text>"))
+        .expect("Wertmarke");
+    let dot = svg
+        .lines()
+        .rev()
+        .find(|l| l.starts_with("<circle"))
+        .expect("Punkt der Wertmarke");
+    assert!(attr(text, "y") > attr(dot, "cy"), "unter dem Punkt: {text}");
+}
+
+#[test]
+fn the_german_number_format_uses_a_decimal_comma() {
+    let small: Vec<Candle> = candles(120)
+        .into_iter()
+        .map(|mut c| {
+            c.o /= 10_000.0;
+            c.h /= 10_000.0;
+            c.l /= 10_000.0;
+            c.c /= 10_000.0;
+            c
+        })
+        .collect();
+    let spec = |format: &str| {
+        format!(
+            r#"{{"candles": {}, "timeframe": "5m", "numberFormat": "{format}"}}"#,
+            serde_json::to_string(&small).unwrap()
+        )
+    };
+    let de = render_svg_json(&spec("de"), 800, 400).unwrap();
+    let plain = render_svg_json(&spec("plain"), 800, 400).unwrap();
+    let axis = |svg: &str| -> Vec<String> {
+        svg.lines()
+            .filter(|l| l.contains(r#"text-anchor="end""#))
+            .map(str::to_string)
+            .collect()
+    };
+    assert!(axis(&plain).iter().any(|l| l.contains('.')));
+    assert!(axis(&de).iter().any(|l| l.contains(',')));
+    assert!(render_svg_json(&spec("fr"), 800, 400)
+        .unwrap_err()
+        .contains("fr"));
+}
+
+#[test]
+fn a_bad_explanation_is_an_error() {
+    let err = |extra: &str| render_svg_json(&explained(extra), 400, 300).unwrap_err();
+    assert!(err(r#", "focus": {"from": 10, "to": 5}"#).contains("Fokus"));
+    assert!(err(r#", "focus": {"from": 1, "to": 5, "dim": 2}"#).contains("dim"));
+    assert!(err(r#", "callouts": [{"time": 1, "value": 1, "text": " "}]"#).contains("Wertmarke"));
+    assert!(
+        err(r#", "callouts": [{"time": 1, "value": 1, "text": "x", "anchor": "up"}]"#)
+            .contains("up")
+    );
+    assert!(err(r#", "zones": [{"pane": "rsi", "below": 3}]"#).contains("below"));
+}
+
+#[test]
+fn the_same_indicator_can_appear_twice_in_an_image() {
+    let mut spec = base_spec(120);
+    spec.indicators = ["rsi", "rsi"]
+        .iter()
+        .map(|name| IndicatorSpec {
+            name: name.to_string(),
+            params: Default::default(),
+            id: None,
+            height: None,
+        })
+        .collect();
+    let scene = SnapshotScene::build(&spec, 800, 400).unwrap();
+    let ids: Vec<&str> = scene
+        .indicator_panes
+        .iter()
+        .map(|p| p.pane_id.as_str())
+        .collect();
+    assert_eq!(ids, ["pane-rsi", "pane-rsi-2"]);
+}

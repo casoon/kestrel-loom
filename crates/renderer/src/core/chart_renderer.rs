@@ -410,6 +410,8 @@ pub fn render_chart(state: &mut ChartState, extras: &RenderExtras, renderer: &mu
 
     // Kerzen und Volumen bleiben im Hauptbereich: Pane-Hintergründe und Achsen
     // überdecken sonst, was darüber hinausragt. Ein Aufbau schneidet zusätzlich seitlich.
+    // Wertzonen eines Erklärbildes liegen ganz hinten und werden nicht aufgebaut.
+    super::presentation::render_price_zones(state, renderer, main_height);
     set_reveal_clip(state, renderer, 0.0, main_height);
 
     // Regime-Bänder liegen ganz hinten: hinter Szenen, Volumen und Kerzen.
@@ -726,7 +728,19 @@ pub fn render_chart(state: &mut ChartState, extras: &RenderExtras, renderer: &mu
 
     super::explain::render_score_strip(state, renderer, main_height);
 
-    render_indicator_panes(indicator_panes, state, renderer);
+    let pane_frames = render_indicator_panes(indicator_panes, state, renderer);
+
+    // Erklärbild: Fokus dämpft den Rest, Wertmarken und Quelle liegen darüber.
+    let plot_bottom = state.viewport.dimensions.height as f64
+        - TIME_AXIS_HEIGHT_PX
+        - if state.options.show_scrollbar {
+            SCROLLBAR_HEIGHT
+        } else {
+            0.0
+        };
+    super::presentation::render_focus(state, renderer, plot_bottom);
+    super::presentation::render_callouts(state, renderer, &pane_frames, plot_bottom);
+    super::presentation::render_source(state, renderer, main_height);
 
     // Draw crosshair with pixel-perfect rendering
     if state.options.show_crosshair && state.crosshair.visible {
@@ -903,6 +917,15 @@ fn render_compare_symbols(
                 crate::rendering::TextBaseline::Top,
             );
         }
+    }
+}
+
+/// Zahl an Achse oder Marke in der Schreibweise des Charts (Dezimalkomma auf Wunsch).
+pub(crate) fn number_text(state: &ChartState, text: String) -> String {
+    if state.options.decimal_comma {
+        text.replace('.', ",")
+    } else {
+        text
     }
 }
 
@@ -1351,9 +1374,10 @@ fn render_indicator_panes(
     indicator_panes: &[IndicatorPane],
     state: &ChartState,
     renderer: &mut dyn Renderer,
-) {
+) -> Vec<super::presentation::PaneFrame> {
+    let mut frames = Vec::new();
     if indicator_panes.is_empty() || state.candles().len() < 3 {
-        return;
+        return frames;
     }
 
     let vp = &state.viewport;
@@ -1393,6 +1417,17 @@ fn render_indicator_panes(
             let span = max_v - min_v;
             let value_to_y = |value: f64| plot_top + plot_h - ((value - min_v) / span) * plot_h;
 
+            let frame = super::presentation::PaneFrame {
+                pane_id: pane.pane_id.clone(),
+                indicator_id: pane.indicator_id.clone(),
+                plot_top,
+                plot_h,
+                min: min_v,
+                max: max_v,
+            };
+            super::presentation::render_pane_zones(state, renderer, &frame, content_w);
+            frames.push(frame);
+
             // Referenzlinien unter den Werten: Schwellen (RSI 70/30) und Mittellinien.
             for level in pane.series.reference_levels() {
                 if level > min_v && level < max_v {
@@ -1429,7 +1464,10 @@ fn render_indicator_panes(
                     continue;
                 }
                 renderer.draw_text(
-                    &ticks::format_price(*value, pane_ticks.decimals, None),
+                    &number_text(
+                        state,
+                        ticks::format_price(*value, pane_ticks.decimals, None),
+                    ),
                     width - 6.0,
                     y,
                     text,
@@ -1451,6 +1489,7 @@ fn render_indicator_panes(
         );
         top += pane_h;
     }
+    frames
 }
 
 /// Sichtbare, endliche Teilpfade aller Linien eines Panes.
@@ -1699,7 +1738,10 @@ fn render_last_price_label(state: &ChartState, main_height: f64, renderer: &mut 
         y,
         0.0,
         main_height,
-        &ticks::format_price(price, decimals, state.price_format.tick_size),
+        &number_text(
+            state,
+            ticks::format_price(price, decimals, state.price_format.tick_size),
+        ),
         color.with_alpha(1.0),
     );
 }
@@ -1735,7 +1777,10 @@ fn render_crosshair_labels(
             y,
             0.0,
             main_height,
-            &ticks::format_price(vp.y_to_price(y), decimals, state.price_format.tick_size),
+            &number_text(
+                state,
+                ticks::format_price(vp.y_to_price(y), decimals, state.price_format.tick_size),
+            ),
             fill,
         );
     } else if let Some(strip) = state
@@ -1769,7 +1814,7 @@ fn render_crosshair_labels(
             y,
             plot_top,
             plot_bottom,
-            &ticks::format_price(value, decimals, None),
+            &number_text(state, ticks::format_price(value, decimals, None)),
             fill,
         );
     }
@@ -1884,7 +1929,10 @@ fn render_axes(state: &ChartState, indicator_panes: &[IndicatorPane], renderer: 
                 continue;
             }
             renderer.draw_text(
-                &ticks::format_price(*price, decimals, state.price_format.tick_size),
+                &number_text(
+                    state,
+                    ticks::format_price(*price, decimals, state.price_format.tick_size),
+                ),
                 width - 6.0,
                 y,
                 axis_color,

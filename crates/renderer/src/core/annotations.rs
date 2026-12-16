@@ -592,7 +592,10 @@ pub(crate) fn render_price_line_labels(
             y,
             0.0,
             main_height,
-            &ticks::format_price(line.price, decimals, state.price_format.tick_size),
+            &super::chart_renderer::number_text(
+                state,
+                ticks::format_price(line.price, decimals, state.price_format.tick_size),
+            ),
             line.color.with_alpha(1.0),
         );
     }
