@@ -85,6 +85,8 @@ pub struct ChartOptions {
     pub time_labels: super::time_axis::TimeLabels,
     /// Weiche Kerzen (abgerundet, getönt) statt pixelgenauer; für Präsentationsbilder.
     pub soft_candles: bool,
+    /// Dezimalkomma statt Punkt an Achsen und Marken (`4350,5`).
+    pub decimal_comma: bool,
     /// Aufbau: nur dieser Bereich der Reihe wird gezeichnet (siehe [`Reveal`]).
     pub reveal: Option<Reveal>,
 }
@@ -137,6 +139,7 @@ impl Default for ChartOptions {
             font_family: None,
             time_labels: super::time_axis::TimeLabels::Iso,
             soft_candles: false,
+            decimal_comma: false,
             reveal: None,
         }
     }
@@ -351,6 +354,8 @@ pub struct ChartState {
     pub regime: Vec<super::explain::RegimeBand>,
     /// Score-Streifen unter dem Preischart, vom Einbettenden gesetzt.
     pub score_strip: Option<super::explain::ScoreStrip>,
+    /// Zonen, Fokus, Wertmarken und Quellenzeile eines Erklärbildes.
+    pub presentation: super::presentation::PresentationLayer,
     /// Überlagerung eines höheren Zeitrahmens, vom Einbettenden gesetzt.
     pub(super) htf: Option<super::htf::HtfOverlay>,
     /// Zeit des Fadenkreuzes eines verknüpften Charts: eine senkrechte Linie, ohne Marken.
@@ -391,6 +396,7 @@ impl ChartState {
             price_lines: Vec::new(),
             regime: Vec::new(),
             score_strip: None,
+            presentation: Default::default(),
             htf: None,
             foreign_crosshair: None,
             price_format: PriceFormat::default(),

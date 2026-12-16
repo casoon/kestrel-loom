@@ -19,6 +19,7 @@ pub mod footprint;
 mod generator;
 pub mod heikin_ashi;
 mod htf;
+pub mod presentation;
 
 mod invalidation;
 pub mod overlay;
@@ -81,6 +82,7 @@ pub use pane_resize::{
     normalize_pane_heights, reset_pane_heights, separator_at, separator_positions, PaneDrag,
     DEFAULT_PANE_FRACTION, MAIN_MIN_SHARE, MAX_PANES_SHARE, PANE_MIN_HEIGHT_PX,
 };
+pub use presentation::{Anchor, Callout, Focus, PaneFrame, PresentationLayer, ValueZone};
 pub use replay::ReplayInfo;
 pub use scale::{PriceScale, ScaleMode};
 pub use scrollbar::{ScrollbarGeometry, ScrollbarHit, Thumb, SCROLLBAR_HEIGHT};

@@ -134,7 +134,8 @@ export const snapshot = {
    * @param {object} spec  `{ candles, timeframe?, theme?, palette?, candleStyle?,
    *   showVolume?, showGrid?, showLastPrice?, showScrollbar?, logScale?,
    *   timezoneOffsetMinutes?, indicators?, markers?, priceLines?, regime?, scoreStrip?,
-   *   htf?, tools?, visible?, presentation?, candleWidth?, timeLabels?, reveal? }` —
+   *   htf?, tools?, visible?, presentation?, candleWidth?, timeLabels?, reveal?, zones?,
+   *   focus?, callouts?, source?, numberFormat? }` —
    *   `presentation: { scale?, fontFamily?, quiet? }` vergrößert das ganze Bild gleichmäßig
    *   und beruhigt es für Videos; `reveal: { from?, to? }` zeichnet nur einen Teil der Reihe
    *   — Felder und Formate siehe `docs/guides/snapshots.md`
@@ -722,6 +723,13 @@ export async function createChart(canvas, options = {}) {
       palette: (colors) => chart.setPalette(JSON.stringify(colors)),
       /** Schriftfamilie aller Beschriftungen (CSS); ohne Angabe wieder die Standardschrift. */
       font: (family) => chart.setFontFamily(family ?? undefined),
+      /**
+       * Erklärbild: `{ zones?, focus?, callouts?, source? }` wie in der Snapshot-Beschreibung;
+       * `explain(null)` entfernt alles.
+       */
+      explain: (layer) => chart.setPresentationLayer(JSON.stringify(layer ?? {})),
+      /** Dezimalkomma an Achsen und Marken ein- oder ausschalten. */
+      decimalComma: (on) => chart.setDecimalComma(!!on),
       /** Zeitachse `'iso'` (Standard) oder `'de'`. */
       timeLabels: (name) => chart.setTimeLabels(name),
       /**
