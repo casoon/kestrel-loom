@@ -83,6 +83,8 @@ pub struct ChartOptions {
     pub font_family: Option<String>,
     /// Schreibweise der Zeitachse.
     pub time_labels: super::time_axis::TimeLabels,
+    /// Weiche Kerzen (abgerundet, getönt) statt pixelgenauer; für Präsentationsbilder.
+    pub soft_candles: bool,
     /// Aufbau: nur dieser Bereich der Reihe wird gezeichnet (siehe [`Reveal`]).
     pub reveal: Option<Reveal>,
 }
@@ -134,6 +136,7 @@ impl Default for ChartOptions {
             show_last_price: true,
             font_family: None,
             time_labels: super::time_axis::TimeLabels::Iso,
+            soft_candles: false,
             reveal: None,
         }
     }

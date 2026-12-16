@@ -471,6 +471,7 @@ fn presented(scale: f64, quiet: Option<bool>) -> SnapshotSpec {
     spec.presentation = Some(PresentationSpec {
         scale: Some(scale),
         font_family: None,
+        soft_candles: None,
         quiet,
     });
     spec
@@ -483,7 +484,9 @@ fn body(svg: &str) -> &str {
 
 #[test]
 fn the_presentation_scale_enlarges_the_whole_image_uniformly() {
-    let big = render_svg(&presented(2.0, Some(false)), 1600, 800).unwrap();
+    let mut spec = presented(2.0, Some(false));
+    spec.presentation.as_mut().unwrap().soft_candles = Some(false);
+    let big = render_svg(&spec, 1600, 800).unwrap();
     assert!(
         big.starts_with(r#"<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="800" viewBox="0 0 800 400">"#),
         "{}",
@@ -685,4 +688,23 @@ fn candle_width_and_german_time_labels() {
     let err = |json: &str| render_svg_json(json, 400, 300).unwrap_err();
     assert!(err(r#"{"candles": [], "candleWidth": 1.5}"#).contains("Kerzenbreite"));
     assert!(err(r#"{"candles": [], "reveal": {"until": 3}}"#).contains("until"));
+}
+
+#[test]
+fn a_presentation_draws_soft_candles() {
+    let mut spec = presented(1.0, None);
+    spec.candle_style = Some("hollow".to_string());
+    let svg = render_svg(&spec, 800, 400).unwrap();
+    check_well_formed(&svg);
+    assert!(svg.contains(" rx=\""), "abgerundete Körper");
+    assert!(svg.contains("stroke-linecap=\"round\""), "runde Dochte");
+    assert!(
+        svg.contains("fill-opacity=\"0.16\""),
+        "getönte steigende Kerzen"
+    );
+
+    spec.presentation.as_mut().unwrap().soft_candles = Some(false);
+    let crisp = render_svg(&spec, 800, 400).unwrap();
+    assert!(!crisp.contains(" rx=\""));
+    assert!(!crisp.contains("fill-opacity=\"0.16\""));
 }

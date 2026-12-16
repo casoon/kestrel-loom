@@ -55,7 +55,7 @@ JSON, `camelCase`. Only `candles` is required.
 | `htf` | as `htf.set`; the timeframe must be higher than `timeframe` |
 | `tools` | drawings, see below |
 | `visible` | `{ from?, to? }` in seconds, or `{ lastBars }`; default fits all candles |
-| `presentation` | `{ scale?, fontFamily?, quiet? }`, see below |
+| `presentation` | `{ scale?, fontFamily?, quiet?, softCandles? }`, see below |
 | `candleWidth` | candle body as a share of the bar spacing, 0.1–0.95; default from the zoom (0.8 with a presentation profile) |
 | `timeLabels` | time axis `iso` (default, `01-06`, `2020-02`) or `de` (`6. Jan.`, `Feb. 2020`) |
 | `reveal` | `{ from?, to? }` in bar indices of the whole series, fractions allowed; see below |
@@ -80,6 +80,10 @@ markers and margins grow together, and the axes carry correspondingly fewer labe
 sets the typeface of every label in CSS notation (the live chart: `view.font`). `quiet`
 (default `true` once a profile is given) drops the last-price tag, volume and crosshair;
 fields set explicitly in the description, such as `showLastPrice`, still win.
+`softCandles` (default `true` once a profile is given) draws candles with rounded bodies,
+round wicks and, in the `hollow` style, rising bodies in a light tint of their colour
+instead of empty; the image is not snapped to whole pixels, so it stays smooth when scaled.
+Only the SVG renderer has soft candles; a renderer without them draws the usual ones.
 
 ```js
 const svg = await snapshot.svg({

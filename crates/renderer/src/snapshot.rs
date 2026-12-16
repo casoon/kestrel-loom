@@ -129,6 +129,10 @@ pub struct PresentationSpec {
     /// Schriftfamilie aller Beschriftungen in CSS-Schreibweise.
     #[serde(default)]
     pub font_family: Option<String>,
+    /// Weiche Kerzen: abgerundete Körper, runde Dochte, steigende Kerzen im Stil
+    /// `hollow` getönt. Standard `true`, sobald ein Profil angegeben ist; nur im SVG.
+    #[serde(default)]
+    pub soft_candles: Option<bool>,
     /// Ruhige Grundeinstellung: keine Marke des letzten Kurses, kein Volumen, keine
     /// Zeitleiste. Ausdrückliche Felder der Beschreibung (`showLastPrice` …) gelten
     /// trotzdem. Standard `true`, sobald ein Profil angegeben ist.
@@ -277,6 +281,7 @@ impl SnapshotScene {
             state.options.show_crosshair = false;
         }
         state.options.font_family = font_family;
+        state.options.soft_candles = presentation.is_some_and(|p| p.soft_candles.unwrap_or(true));
         match spec.theme.as_deref() {
             None | Some("dark") => state.options.apply_theme(true),
             Some("light") => state.options.apply_theme(false),

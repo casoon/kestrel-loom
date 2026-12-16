@@ -541,7 +541,25 @@ pub fn render_chart(state: &mut ChartState, extras: &RenderExtras, renderer: &mu
                     let close_y = vp.price_to_y(candle.c);
                     let width = bar_width / pixel_ratio; // Convert back to CSS pixels
 
+                    let soft = state.options.soft_candles;
                     match candle_style {
+                        crate::primitives::CandleStyle::Candlestick
+                        | crate::primitives::CandleStyle::Hollow
+                            if soft =>
+                        {
+                            renderer.draw_soft_candle(
+                                x,
+                                open_y,
+                                high_y,
+                                low_y,
+                                close_y,
+                                width,
+                                bullish_color,
+                                bearish_color,
+                                unchanged_color,
+                                candle_style == crate::primitives::CandleStyle::Hollow,
+                            );
+                        }
                         crate::primitives::CandleStyle::Candlestick => {
                             renderer.draw_candle(
                                 x,

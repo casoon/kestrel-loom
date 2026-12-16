@@ -329,6 +329,50 @@ pub trait Renderer {
         unchanged_color: Color,
     );
 
+    /// Weiche Kerze für Präsentationsbilder: abgerundeter Körper, runde Dochte,
+    /// steigende Kerzen bei `hollow` getönt statt leer. `x` ist die Mitte. Renderer ohne
+    /// eigene Umsetzung zeichnen die gewohnte Kerze.
+    #[allow(clippy::too_many_arguments)]
+    fn draw_soft_candle(
+        &mut self,
+        x: f64,
+        open_y: f64,
+        high_y: f64,
+        low_y: f64,
+        close_y: f64,
+        width: f64,
+        bullish_color: Color,
+        bearish_color: Color,
+        unchanged_color: Color,
+        hollow: bool,
+    ) {
+        if hollow {
+            self.draw_hollow_candle(
+                x,
+                open_y,
+                high_y,
+                low_y,
+                close_y,
+                width,
+                bullish_color,
+                bearish_color,
+                unchanged_color,
+            );
+        } else {
+            self.draw_candle(
+                x,
+                open_y,
+                high_y,
+                low_y,
+                close_y,
+                width,
+                bullish_color,
+                bearish_color,
+                unchanged_color,
+            );
+        }
+    }
+
     /// Hollow candle (body outlined when bullish, filled when bearish).
     #[allow(clippy::too_many_arguments)]
     fn draw_hollow_candle(
