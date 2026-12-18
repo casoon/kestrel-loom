@@ -90,7 +90,7 @@ This file was started after 0.1.0; the entries for 0.2.0 are drawn from the git 
 - **JavaScript:** the render loop requests frames only after input, an API call or while a glide is running; an untouched chart does no work between frames.
 - **JavaScript:** pure getters (`view.info`, `view.crosshair`, `indicators.lines`, `indicators.valuesAt`, `markers.get`, `priceLines.get`, `tools.armed`, the façade's `get…`, `is…` and `has…` methods, …) no longer wake the render loop; every other call still does.
 - **Markers:** the core `Marker` has a new field `detail`; code that builds `Marker` values with a struct literal needs `detail: None`.
-- **Pages:** the project site uses the current shared theme (0.27.0).
+- **Pages:** the project site uses the current shared theme (0.30.2).
 - **Pages:** the demo data has two decimals like a real feed, so the crosshair shows the precision of the data; the repository demo starts on a 5-minute boundary instead of at 15:01.
 - **Pages:** the demo places drawing tools with `tools.arm` instead of its own click handling; the toolbar follows the armed state, and a drawing can be selected, moved by its handles and deleted.
 - **Pages:** the demo adds an indicator once per click, its Trend preset is EMA 20, EMA 50, Supertrend and MACD, and the legend shows the values of every instance under the crosshair, taken from `indicators.valuesAt()` and `onCrosshair`.
